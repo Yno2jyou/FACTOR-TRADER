@@ -1310,9 +1310,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     { id: "r15", cat: "C", group: "reflect", name: "反射専門家", desc: "ゲーム中に反射で妨害を10回以上返す", kind: "game", icon: "reflect", rank: "silver", threshold: 10 },
     { id: "r20", cat: "C", group: "reflect", name: "反射隠士", desc: "ゲーム中に反射で妨害を14回以上返す", kind: "game", icon: "reflect", rank: "gold", threshold: 14 },
     { id: "r25", cat: "C", group: "reflect", name: "反射天才", desc: "ゲーム中に反射で妨害を18回以上返す", kind: "game", icon: "reflect", rank: "rainbow", threshold: 18 },
-    { id: "bail2", cat: "B", group: "bailout", name: "債務帳消し", desc: "ゲーム中にCOIN10枚帳消しを1回使用", kind: "game", icon: "scales", rank: "ash", threshold: 1 },
-    { id: "bail3", cat: "B", group: "bailout", name: "特大債務帳消し", desc: "ゲーム中にCOIN10枚帳消しを2回使用", kind: "game", icon: "scales", rank: "gold", threshold: 2 },
-    { id: "bail5", cat: "B", group: "bailout", name: "超特大債務帳消し", desc: "ゲーム中にCOIN10枚帳消しを3回使用", kind: "game", icon: "scales", rank: "rainbow", threshold: 3 },
+    { id: "bail2", cat: "B", group: "bailout", name: "債務帳消し", desc: "ゲーム中にCOIN帳消しを1回使用", kind: "game", icon: "scales", rank: "ash", threshold: 1 },
+    { id: "bail3", cat: "B", group: "bailout", name: "特大債務帳消し", desc: "ゲーム中にCOIN帳消しを2回使用", kind: "game", icon: "scales", rank: "gold", threshold: 2 },
+    { id: "bail5", cat: "B", group: "bailout", name: "超特大債務帳消し", desc: "ゲーム中にCOIN帳消しを3回使用", kind: "game", icon: "scales", rank: "rainbow", threshold: 3 },
     { id: "av10", cat: "C", group: "avant", name: "アバンギャルドフリーク", desc: "AVANT-GARDEを累計5回成立", kind: "cumul", icon: "avant", rank: "ash", threshold: 5 },
     { id: "av20", cat: "C", group: "avant", name: "アバンギャルドマスター", desc: "AVANT-GARDEを累計12回成立", kind: "cumul", icon: "avant", rank: "copper", threshold: 12 },
     { id: "av30", cat: "C", group: "avant", name: "アバンギャルド通", desc: "AVANT-GARDEを累計20回成立", kind: "cumul", icon: "avant", rank: "silver", threshold: 20 },
@@ -3124,6 +3124,18 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const remaining = tt - t + 1;
     return remaining <= 5;
   }
+  /* 決算: 5の倍数TERN（チュートリアルは対象外）。保留中: true にすると有効 */
+  const FT_KESSAN = false;
+  /* Death game（課税・補助なし、5TERNごとに総資産最下位が脱落。4人対戦以上） */
+  let FT_DEATH = false;
+  function isKessanTurn(turn) {
+    const t = Number(turn) || 0;
+    return FT_KESSAN && !window.__ftTut && t > 0 && t % 5 === 0;
+  }
+  /* 様子見不可のTERN = 終盤5TERN または 決算 */
+  function isForcedTurn(turn, totalTurns) {
+    return isKessanTurn(turn) || isLastFiveTurns(turn, totalTurns);
+  }
   function isEarlyTurns(turn) {
     if (window.__ftTut) return false;
     return (Number(turn) || 0) <= 3;
@@ -3131,20 +3143,21 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   function isProtectOnCooldown(p, turn) {
     return false;
   }
-  function minOrderShares(action, holdings, maxBuyShares) {
+  function minOrderShares(action, holdings, maxBuyShares, ratio) {
+    const r = ratio == null ? 0.5 : ratio;
     if (action === "sell") {
       if (holdings <= 0) return 0;
-      return Math.max(1, Math.ceil(holdings * 0.5));
+      return Math.max(1, Math.ceil(holdings * r));
     }
     if (action === "buy") {
       if (maxBuyShares <= 0) return 0;
-      return Math.max(1, Math.ceil(maxBuyShares * 0.5));
+      return Math.max(1, Math.ceil(maxBuyShares * r));
     }
     return 0;
   }
   function clampOrder(order, cash, holdings, priceBefore, turn, totalTurns) {
     const maxBuy = priceBefore > 0 ? Math.floor(cash / priceBefore) : 0;
-    const end = isLastFiveTurns(turn, totalTurns);
+    const end = isForcedTurn(turn, totalTurns);
     let action = order && order.action || "stay";
     let shares = Math.max(0, Math.floor(order && order.shares || 0));
     if (end) {
@@ -3155,20 +3168,16 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       // 選んだ側が不可能なら反対側へ（様子見への抜け道を塞ぐ）
       if (action === "buy" && maxBuy <= 0 && holdings > 0) action = "sell";
       else if (action === "sell" && holdings <= 0 && maxBuy > 0) action = "buy";
-      if (action === "buy" || action === "sell") {
-        const maxS = action === "buy" ? maxBuy : holdings;
-        if (maxS <= 0) {
-          action = "stay";
-          shares = 0;
-        } else {
-          const minS = minOrderShares(action, holdings, maxBuy);
-          if (!shares || shares < minS) shares = minS;
-          if (shares > maxS) shares = maxS;
-          if (shares < 1) {
-            action = "stay";
-            shares = 0;
-          }
-        }
+    }
+    if (action === "buy" || action === "sell") {
+      const maxS = action === "buy" ? maxBuy : holdings;
+      if (maxS <= 0) {
+        action = "stay";
+        shares = 0;
+      } else {
+        const minS = end ? minOrderShares(action, holdings, maxBuy) : 0;
+        if (shares < minS) shares = minS;
+        if (shares > maxS) shares = maxS;
       }
     }
     if (action === "buy") {
@@ -3477,10 +3486,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           const refCost = hacks[p.id] && hacks[p.id].reflect ? 5 : 0;
           const alreadyUsed = (hacks[p.id] && hacks[p.id].quick || 0) + ((hacks[p.id] && hacks[p.id].heavy || 0) > 0 && !heavyLands ? 5 : 0) + defCost + refCost + (hacks[p.id] && hacks[p.id].avant || hacks[p.id] && hacks[p.id].avantSab ? 10 : 0);
           const handLeft = Math.max(0, hand - alreadyUsed);
-          if (handLeft >= 10) {
+          const bailCost = 10 * ((p.bailouts || 0) + 1);
+          if (handLeft >= bailCost) {
             filled = 0;
-            note = forceSold ? "\u8CC7\u91D1\u4E0D\u8DB3\u306E\u305F\u3081\u4FDD\u6709\u682A\u3092\u4EEE\u682A\u4FA1\u3067\u5F37\u5236\u58F2\u5374\u3057\u305F\u3082\u306E\u306E\u8CC7\u91D1\u304C\u8DB3\u308A\u306A\u304B\u3063\u305F\u305F\u3081\u3001\u5E33\u6D88\u3057\u306B\u306A\u308A\u307E\u3057\u305F" : "COIN10\u679A\u3067\u8CB7\u4ED8\u3092\u5E33\u6D88\u3057\uFF08\u7834\u7523\u56DE\u907F\uFF09";
-            bailoutCards = 10;
+            note = forceSold ? "\u8CC7\u91D1\u4E0D\u8DB3\u306E\u305F\u3081\u4FDD\u6709\u682A\u3092\u4EEE\u682A\u4FA1\u3067\u5F37\u5236\u58F2\u5374\u3057\u305F\u3082\u306E\u306E\u8CC7\u91D1\u304C\u8DB3\u308A\u306A\u304B\u3063\u305F\u305F\u3081\u3001\u5E33\u6D88\u3057\u306B\u306A\u308A\u307E\u3057\u305F" : "COIN" + bailCost + "\u679A\u3067\u8CB7\u4ED8\u3092\u5E33\u6D88\u3057\uFF08\u7834\u7523\u56DE\u907F\uFF09";
+            bailoutCards = bailCost;
           } else {
             wentBankrupt = true;
             filled = 0;
@@ -3634,6 +3644,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         holdings,
         avgPrice,
         cards,
+        bailouts: (p.bailouts || 0) + (bailoutCards > 0 ? 1 : 0),
         isBankrupt: wentBankrupt || !!p.isBankrupt,
         history: [...p.history || [], tv],
         avantUsed: !!p.avantUsed || !!(hacks[p.id] && hacks[p.id].avant) || !!(hacks[p.id] && hacks[p.id].avantSab)
@@ -3644,7 +3655,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     // 1位: 総資産の5% / 2位〜最下位以外: 0.5% を徴収し、最下位へ全額補助
     // 現金不足時は仮株価(priceBefore)で株を売って納税
     {
-      const skipTax = (turn != null && totalTurns != null && (isLastFiveTurns(turn, totalTurns) || Number(turn) <= 3));
+      const skipTax = FT_DEATH || (turn != null && totalTurns != null && (isLastFiveTurns(turn, totalTurns) || Number(turn) <= 3));
       const alive = updated.filter((p) => p && !p.isBankrupt);
       if (!skipTax && alive.length >= 2) {
         const px = Math.max(1, Math.floor(Number(priceBefore) || 1));
@@ -3742,6 +3753,21 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       else hist.push(0);
       return Object.assign({}, p, { cash: 0, holdings: 0, avgPrice: 0, cards: { stock: 0 }, isBankrupt: true, history: hist });
     });
+    // Death game: 5TERNごとに総資産最下位の生存者が1人脱落（同額はCOINが少ない方）
+    if (FT_DEATH && !window.__ftTut && Number(turn) > 0 && Number(turn) % 5 === 0) {
+      const alive = updated.filter((p) => p && !p.isBankrupt);
+      if (alive.length >= 2) {
+        const tvOf = (p) => Number(p.history[p.history.length - 1]) || 0;
+        const out = alive.slice().sort((x, y) => tvOf(x) - tvOf(y) || ((x.cards.stock || 0) - (y.cards.stock || 0)))[0];
+        updated = updated.map((p) => {
+          if (p !== out) return p;
+          const hist = p.history.slice();
+          hist[hist.length - 1] = 0;
+          return Object.assign({}, p, { cash: 0, holdings: 0, avgPrice: 0, cards: { stock: 0 }, isBankrupt: true, eliminated: true, history: hist });
+        });
+        if (execResults[out.id]) Object.assign(execResults[out.id], { eliminated: true, cash: 0, holdings: 0, tv: 0 });
+      }
+    }
     return { updated, execResults, priceMap, nMap, incomingHeavyMap };
   }
   function leaderByValue(players, basePrice) {
@@ -3836,7 +3862,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 }
   function aiDecideCoinRescue(p, order, nStart, priceBefore, allPlayers, allOrders, turn, totalTurns) {
   if (!p || p.isBankrupt || !p.isAI) return "";
-  const endgame = isLastFiveTurns(turn, totalTurns);
+  const endgame = isForcedTurn(turn, totalTurns);
   const st = p.cards && p.cards.stock != null ? p.cards.stock : 0;
   if (endgame || st > 5) return "";
   // ラスト5直前は防衛用に補充を積極化
@@ -3906,6 +3932,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   const turn = ctx.turn || 1;
   const totalTurns = ctx.totalTurns || 12;
   const endgameLock = isLastFiveTurns(turn, totalTurns);
+  const noStay = isForcedTurn(turn, totalTurns);
   const progress = turn / totalTurns;
   const human = ctx.human || null;
   const humanTV = human ? (human.cash + human.holdings * priceBefore) : 0;
@@ -4051,19 +4078,19 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // 人間が買いが多いと学習 → 様子見で妨害待ちを増やす
   if ((humMem.buyRate || 0) > 0.4) sabotageStayChance = Math.min(0.70, sabotageStayChance + 0.10 * skill);
   const stayEdgeLimit = behindHuman ? 1.15 : 0.78;
-  if (!endgameLock && Math.abs(edge) < stayEdgeLimit && Math.random() < sabotageStayChance) {
+  if (!noStay && Math.abs(edge) < stayEdgeLimit && Math.random() < sabotageStayChance) {
     return { action: "stay", shares: 0 };
   }
   // 終盤でリードしているときは様子見多め（ただしラスト5は禁止）
-  if (!endgameLock && progress > 0.7 && aheadHuman && Math.abs(edge) < 1.0 && Math.random() < 0.32) {
+  if (!noStay && progress > 0.7 && aheadHuman && Math.abs(edge) < 1.0 && Math.random() < 0.32) {
     return { action: "stay", shares: 0 };
   }
   // 人間有利・終盤寄りでも妨害用に様子見を残す
-  if (!endgameLock && behindHuman && progress > 0.55 && Math.abs(edge) < 1.25 && Math.random() < 0.30 + 0.12 * skill) {
+  if (!noStay && behindHuman && progress > 0.55 && Math.abs(edge) < 1.25 && Math.random() < 0.30 + 0.12 * skill) {
     return { action: "stay", shares: 0 };
   }
 
-  if (!endgameLock && P.mistake > 0 && Math.random() < P.mistake) return { action: "stay", shares: 0 };
+  if (!noStay && P.mistake > 0 && Math.random() < P.mistake) return { action: "stay", shares: 0 };
   // --- 高値利確: ほぼ全売り ---
   if ((isSkyHigh || (isHigh && edge < 0.3)) && holdings > 0) {
     const pct = 0.92 + Math.random() * 0.08; // 92-100%
@@ -4102,7 +4129,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   // エッジほぼなし → 様子見（COIN妨害待ち）※ラスト5は不可
-  if (!endgameLock && Math.random() < 0.42) return { action: "stay", shares: 0 };
+  if (!noStay && Math.random() < 0.42) return { action: "stay", shares: 0 };
   if (maxBuyShares > 0 && equityRatio < 0.4) {
     return preferStayOrSafe(clampOrder({ action: "buy", shares: Math.max(1, Math.floor(maxBuyShares * (0.7 + Math.random() * 0.25))) }, cash, holdings, priceBefore, turn, totalTurns));
   }
@@ -4784,7 +4811,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       hack.avant = false;
       hack.avantSab = false;
     }
-    if (isLastFiveTurns(turn, totalTurns)) hack.coinRescue = "";
+    if (isForcedTurn(turn, totalTurns)) hack.coinRescue = "";
     let costCtx = null;
     try {
       const px = Number(basePrice) || 0;
@@ -4962,7 +4989,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   function aiDecideTurn(player, nStart, basePrice, turn, totalTurns, players) {
     const stock = (player.cards && player.cards.stock) || 0;
-    const last5 = isLastFiveTurns(turn, totalTurns);
+    const last5 = isForcedTurn(turn, totalTurns);
     const early = isEarlyTurns(turn);
     const priceBefore = basePrice;
     const refPrice = basePrice;
@@ -5317,8 +5344,23 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const progress = turn / totalTurns * 100;
     const factors = factorize(nStart);
     const hist = (priceHistory && priceHistory.length) ? priceHistory : (basePrice ? [basePrice] : []);
-    const W = 600;
-    const H = 160;
+    const boxRef = useRef(null);
+    const [box, setBox] = useState({ w: 600, h: 160 });
+    useEffect(function () {
+      const el = boxRef.current;
+      if (!el) return;
+      const fit = function () {
+        const w = el.clientWidth, h = el.clientHeight;
+        if (w && h) setBox(function (b) { return b.w === w && b.h === h ? b : { w: w, h: h }; });
+      };
+      fit();
+      if (!window.ResizeObserver) return;
+      const ro = new ResizeObserver(fit);
+      ro.observe(el);
+      return function () { ro.disconnect(); };
+    }, []);
+    const W = box.w;
+    const H = box.h;
     const padX = 12;
     const padY = 20;
     let pathD = "";
@@ -5346,6 +5388,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     },
       /* 背景グラフ: 下部のターンバー領域を避けて配置 */
       React.createElement("div", {
+        ref: boxRef,
         className: "absolute pointer-events-none",
         "aria-hidden": "true",
         style: { top: 0, left: 0, right: 0, bottom: 28, opacity: 0.5 }
@@ -5395,7 +5438,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         React.createElement("div", null,
           React.createElement("div", { className: "text-[10px] tracking-[0.4em] text-neutral-500 font-mono uppercase" }, "Market"),
           React.createElement("div", { className: "font-mono text-xs text-[#00ff41]/70 mt-1" },
-            "TERN ", String(turn).padStart(2, "0"), " / ", totalTurns
+            "TERN ", String(turn).padStart(2, "0"), " / ", totalTurns,
+            isKessanTurn(turn) ? React.createElement("span", { className: "ml-2 px-2 py-0.5 rounded border font-bold", style: { color: "#ffd400", borderColor: "#ffd40088" } }, "決算") : null,
+            FT_DEATH && !window.__ftTut ? React.createElement("span", { className: "ml-2 px-2 py-0.5 rounded border font-bold", style: { color: "#ff2d6f", borderColor: "#ff2d6f88" } }, turn % 5 === 0 ? "DEATH · このTERNで最下位脱落" : 5 * Math.ceil(turn / 5) <= totalTurns ? "DEATH · 脱落まで" + (5 * Math.ceil(turn / 5) - turn) + "TERN" : "DEATH") : null
           )
         ),
         hist.length > 1 ? React.createElement("div", {
@@ -5437,7 +5482,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   /* ---- 市場介入時に各トレーダーの枠へ出す行動表示 ---- */
   function ftBuildCpuIntents(players, decs, turn, totalTurns) {
     const out = {};
-    const last5 = isLastFiveTurns(turn, totalTurns);
+    const last5 = isForcedTurn(turn, totalTurns);
     (players || []).forEach(function (p) {
       if (!p || !p.isAI || p.isBankrupt) return;
       const d = (decs || {})[p.id];
@@ -5452,7 +5497,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return out;
   }
   function ftHumanIntent(order, hack, player, basePrice, turn, totalTurns) {
-    const last5 = isLastFiveTurns(turn, totalTurns);
+    const last5 = isForcedTurn(turn, totalTurns);
     const rescue = !last5 && hack && hack.coinRescue ? hack.coinRescue : "";
     if (rescue) return { a: "stay", n: 0, r: rescue };
     const o = clampOrder(order || { action: "stay", shares: 0 }, player.cash, player.holdings, basePrice, turn, totalTurns);
@@ -5523,10 +5568,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return h("div", { key: show.k, "aria-hidden": "true", className: "ft-step-overlay ft-v-" + ph, style: { "--sc": meta.color } },
       layers,
       h("div", { className: "ft-step-inner" },
-        h("div", { className: "ft-step-kicker" }, isMarket ? "TERN " + show.turn + " / " + totalTurns : "STEP"),
+        h("div", { className: "ft-step-kicker" }, isMarket ? "TERN " + show.turn + " / " + totalTurns + (isKessanTurn(show.turn) ? " · 決算" : "") : "STEP"),
         h("div", { className: "ft-step-num" }, isMarket ? String(show.turn).padStart(2, "0") : meta.no),
         enNode,
-        h("div", { className: "ft-step-ja" }, meta.ja),
+        h("div", { className: "ft-step-ja" }, isMarket && isKessanTurn(show.turn) ? "決算" : meta.ja),
         h("div", { className: "ft-step-bar" })
       )
     );
@@ -5570,7 +5615,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           className: "relative rounded-xl border p-3 sm:p-4 backdrop-blur transition-all a-fade-up min-h-[7.5rem] min-w-0 overflow-hidden " + (p.isBankrupt ? "border-red-900/40 bg-red-950/10 opacity-50" : isHuman ? "border-[#00ff41]/40 bg-[#00ff41]/[0.04] glow-box" : "border-neutral-800 bg-black/40")
         },
         /* @__PURE__ */ React.createElement("div", { className: "absolute top-2 right-2 font-mono text-[10px] font-bold tracking-wider", style: { color: rank === 1 ? "#00ff41" : rank === 2 ? "#00e5ff" : rank === 3 ? "#ffd400" : "#737373" } }, "#", rank),
-        /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 mb-2.5 pr-7" }, /* @__PURE__ */ React.createElement("div", { className: "w-2.5 h-2.5 rounded-full", style: { background: color, boxShadow: "0 0 8px " + color } }), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-sm font-bold truncate flex-1" }, p.name), p.isBankrupt && /* @__PURE__ */ React.createElement("span", { className: "text-[9px] text-red-400 font-mono" }, "BUST")),
+        /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 mb-2.5 pr-7" }, /* @__PURE__ */ React.createElement("div", { className: "w-2.5 h-2.5 rounded-full", style: { background: color, boxShadow: "0 0 8px " + color } }), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-sm font-bold truncate flex-1" }, p.name), p.isBankrupt && /* @__PURE__ */ React.createElement("span", { className: "text-[9px] text-red-400 font-mono" }, p.eliminated ? "OUT" : "BUST")),
         /* @__PURE__ */ React.createElement("div", { className: "font-mono font-extrabold text-neutral-100 leading-tight min-w-0 max-w-full break-all " + ftAmtSizeClass(fmt(tv)) }, fmt(tv), /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-neutral-600 ml-1" }, "TV")),
         /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap justify-between gap-x-2 gap-y-0.5 mt-2.5 text-[11px] font-mono text-neutral-500 min-w-0" }, /* @__PURE__ */ React.createElement("span", { className: "min-w-0 break-all" }, "\xA5", fmt(p.cash)), /* @__PURE__ */ React.createElement("span", null, p.holdings, "\u682A"), /* @__PURE__ */ React.createElement("span", { className: "text-[#00ff41]/80" }, p.cards && p.cards.stock || 0, "C")),
         (intents && intents[p.id] && !p.isBankrupt) ? ftIntentBadge(intents[p.id]) : null
@@ -5589,7 +5634,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   function OrderPhase({ player, basePrice, nStart, turn, totalTurns, order, setOrder, hack, setHack, onConfirm }) {
     const maxBuy = basePrice > 0 ? Math.floor(player.cash / basePrice) : 0;
-    const last5 = isLastFiveTurns(turn, totalTurns);
+    const last5 = isForcedTurn(turn, totalTurns);
     const stock = (player.cards && player.cards.stock) || 0;
     const canHalf5 = !last5 && stock <= 5;
     const canZero10 = !last5 && stock === 0;
@@ -5627,7 +5672,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         React.createElement("div", { className: "text-right font-mono text-xs text-neutral-500 min-w-0 ml-3 break-all" },
           React.createElement("div", null, "所持金 ¥" + player.cash.toLocaleString()),
           React.createElement("div", null, "保有 " + player.holdings + "株"),
-          React.createElement("div", null, "COIN " + stock + "枚")
+          React.createElement("div", null, "COIN " + stock + "枚"),
+          React.createElement("div", null, "次の帳消し " + (10 * ((player.bailouts || 0) + 1)) + "枚")
         )
       ),
 
@@ -5641,7 +5687,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           React.createElement("div", null,
             React.createElement("div", { className: "font-mono text-sm font-bold", style: { color: "#ffb648" } }, "COIN補充"),
             React.createElement("div", { className: "text-[10px] text-neutral-500" },
-              last5 ? "ラスト5 TERN は補充不可" : "残り5枚以下：総資産50%→+5 / 残り0枚：総資産75%→+10 · 補充時は強制STAY"
+              last5 ? (isKessanTurn(turn) ? "決算TERNは補充不可" : "ラスト5 TERN は補充不可") : "残り5枚以下：総資産50%→+5 / 残り0枚：総資産75%→+10 · 補充時は強制STAY"
             )
           )
         ),
@@ -5704,7 +5750,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
             React.createElement(Icon, { name: a.icon, className: "w-6 h-6" }),
             React.createElement("span", { className: "font-mono font-bold text-sm tracking-widest" }, a.label),
             lockedByRescue ? React.createElement("span", { className: "text-[9px]", style: { color: "#ffb648" } }, "補充時STAY") : null,
-            stayLocked ? React.createElement("span", { className: "text-[9px]", style: { color: "#ffb648" } }, "終盤不可") : null
+            stayLocked ? React.createElement("span", { className: "text-[9px]", style: { color: "#ffb648" } }, isKessanTurn(turn) ? "決算不可" : "終盤不可") : null
           );
         })
       ),
@@ -5714,7 +5760,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           React.createElement("span", { className: "text-neutral-500" }, "枚数"),
           React.createElement("span", { className: "text-neutral-400" },
             order.action === "buy" ? "最大 " + maxBuy : "最大 " + player.holdings,
-            last5 ? React.createElement("span", { className: "text-[#ffd400] ml-2" }, "終盤強制") : null
+            last5 ? React.createElement("span", { className: "text-[#ffd400] ml-2" }, isKessanTurn(turn) ? "決算：様子見不可" : "終盤強制") : null,
+            last5 ? React.createElement("span", { className: "ml-2" }, "最低 " + minOrderShares(order.action, player.holdings, maxBuy) + "株") : null
           )
         ),
         React.createElement(Input, {
@@ -5812,7 +5859,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 
   function CoinPhase({ player, nStart, turn, totalTurns, hack, setHack, onConfirm, players, basePrice }) {
     const stock = player.cards.stock;
-    const last5 = isLastFiveTurns(turn, totalTurns);
+    const last5 = isForcedTurn(turn, totalTurns);
     const early = isEarlyTurns(turn);
     const px = basePrice != null ? basePrice : sopf(nStart);
     const rankInfo = rankByTotalValue(players && players.length ? players : [player], px);
@@ -6286,7 +6333,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (r.reflect) own.push("反射：妨害を発動者へ返した" + (r.reflectedOut ? "（×" + r.reflectedOut + "）" : ""));
       if (r.avant) own.push("奥義：AVANT-GARDE-操作 → 株価 " + r.execPrice + " 円に指定");
       if (r.avantSab) own.push("奥義：AVANT-GARDE-妨害を発動");
-      if (r.bailout) own.push("帳消し：COIN10枚で買付キャンセル");
+      if (r.bailout) own.push("帳消し：COIN" + r.bailoutCards + "枚で買付キャンセル");
       if (r.coinRescue === "half5") own.push("COIN補充：総資産50% → +5枚");
       if (r.coinRescue === "zero10") own.push("COIN補充：総資産75% → +10枚");
       if (h > 0) incoming.push("被妨害 +" + h + "：Nに加算");
@@ -6320,7 +6367,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               className: "rounded-xl border border-red-900/40 bg-red-950/10 p-3 flex items-center gap-3 opacity-70"
             },
               React.createElement(Icon, { name: "skull", className: "w-4 h-4 text-red-500" }),
-              React.createElement("span", { className: "font-mono text-sm text-red-400" }, p.name + " — 破産")
+              React.createElement("span", { className: "font-mono text-sm text-red-400" }, p.name + (p.eliminated ? " — 脱落" : " — 破産"))
             ), false);
           }
           const isHuman = p.id === humanId;
@@ -6433,10 +6480,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return h(ModalShell, { title: "ルール", onClose, wide: true }, h("div", { className: "ft-rules" }, h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"ゴール"),h("p",{className:"ft-rules-lead"},"最終TERN終了時の",h("strong",null,"総資産（現金＋株）が最多"),"の人が勝ち。他プレイヤー全員が破産しても勝ち。")),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"株価"),h("div",{className:"ft-rule-block"},h("div",{className:"ft-rule-formula"},"株価 = N の素因数の合計"),h("div",{className:"ft-rule-chips"},h("span",{className:"ft-chip"},"例 12=2×2×3 → 7円"),h("span",{className:"ft-chip up"},"素数 → 高い"),h("span",{className:"ft-chip down"},"2の累乗 → 安い")),h("p",{className:"ft-rules-note"},"各プレイヤーの株価は個別計算（共通の最終株価はない）"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"1 TERN の流れ"),h("div",{className:"ft-flow"},h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"1"),h("div",{className:"ft-flow-body"},h("b",null,"開示"),h("span",null,"N と仮株価を公開"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"2"),h("div",{className:"ft-flow-body"},h("b",null,"注文"),h("span",null,"買い / 売り / 様子見（秘密）"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"3"),h("div",{className:"ft-flow-body"},h("b",null,"市場介入"),h("span",null,"COINで操作・妨害など"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"4"),h("div",{className:"ft-flow-body"},h("b",null,"清算"),h("span",null,"個人株価で精算"))))),
-      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"COIN"),h("ul",{className:"ft-rules-bullets"},h("li",null,"開始時に一律40枚（SERIOUSは50枚）。市場介入専用"),h("li",null,"補充：5枚以下→総資産50%で+5／0枚→総資産75%で+10（市場介入中・ラスト5は不可）"),h("li",null,h("strong",null,"破産"),"：買い代金を現金＋全株売却でも払えないとき"),h("li",null,h("strong",null,"帳消し"),"：COIN10枚でその買いをキャンセル（破産回避）"))),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"COIN"),h("ul",{className:"ft-rules-bullets"},h("li",null,"開始時に一律40枚（SERIOUSは50枚）。市場介入専用"),h("li",null,"補充：5枚以下→総資産50%で+5／0枚→総資産75%で+10（市場介入中・ラスト5は不可）"),h("li",null,h("strong",null,"破産"),"：買い代金を現金＋全株売却でも払えないとき"),h("li",null,h("strong",null,"帳消し"),"：COINを払ってその買いをキャンセル（破産回避）。1回目10枚・2回目20枚・3回目30枚…と回数ごとに+10枚、回数の上限なし"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"市場介入"),h("div",{className:"ft-card-types"},h("div",{className:"ft-card-type op"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"op",size:26}),"操作"),h("ul",null,h("li",null,"1枚で自分のN+1（枚数分可）"),h("li",null,"自分の株価だけ操作"),h("li",null,"被妨害で無効"))),h("div",{className:"ft-card-type sab"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"sab",size:26}),"妨害"),h("ul",null,h("li",null,"5枚・自分以外のN+1"),h("li",null,"自分には無効・重複可"),h("li",null,"成功時（売買中の相手に防衛・反射されず着弾）はCOIN返却"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type def"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"def",size:26}),"防衛"),h("ul",null,h("li",null,"順位でコスト変動"),h("li",null,"（1位：10枚/2位〜：7枚/最下位：5枚）"),h("li",null,"被妨害を無効化"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type reflect"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"reflect",size:26}),"反射"),h("ul",null,h("li",null,"5枚・妨害を発動者へ返す（防衛と排他）"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avant",size:26}),"奥義：AVANT-GARDE-操作"),h("ul",null,h("li",null,"10枚・自分の株価指定（1ゲーム1回）"),h("li",null,"1〜99999円を指定"),h("li",null,"被妨害無効"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avantSab",size:26}),"奥義：AVANT-GARDE-妨害"),h("ul",null,h("li",null,"10枚・他人の株価を強制（防衛で無効可）"),h("li",null,"1〜99999円を指定・1ゲーム1回"),h("li",null,"最初の3TERN不可")))),h("p",{className:"ft-rules-note",style:{marginTop:8}},"奥義は操作／妨害どちらか一方のみ。他COINと併用不可。重複時は総資産が少ない側が優先。")),
-      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"税・補助（毎TERN清算後）"),h("ul",{className:"ft-rules-bullets"},h("li",null,h("strong",null,"税"),"：1位は総資産の5%、2位〜（最下位以外）は総資産の0.5%を支払う"),h("li",null,h("strong",null,"補助"),"：そのTERNに集まった税の全額が最下位へ支払われる（救済措置）"),h("li",null,"生存2人以上のとき適用。最初の3TERNとラスト5TERNは課税・補助なし"),h("li",null,"税は現金から支払い。不足時は仮株価で株を売って納税"))),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"Death game（初期モード・4人対戦以上）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"課税・補助なし"),h("li",null,"5TERNごとの清算後、総資産が最下位の1人が脱落（同額はCOINが少ない方）"),h("li",null,"他のルールはcasualと共通。2人対戦はcasualのみ"))),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"税・補助（casualのみ・毎TERN清算後）"),h("ul",{className:"ft-rules-bullets"},h("li",null,h("strong",null,"税"),"：1位は総資産の5%、2位〜（最下位以外）は総資産の0.5%を支払う"),h("li",null,h("strong",null,"補助"),"：そのTERNに集まった税の全額が最下位へ支払われる（救済措置）"),h("li",null,"生存2人以上のとき適用。最初の3TERNとラスト5TERNは課税・補助なし"),h("li",null,"税は現金から支払い。不足時は仮株価で株を売って納税"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"序盤（最初の3 TERN）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"妨害・防衛・反射・奥義：AVANT-GARDE-妨害は使用不可"),h("li",null,"操作・奥義：AVANT-GARDE-操作は使用可"))),
+      FT_KESSAN && h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"決算（5の倍数TERN）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"様子見不可（保有があれば売り、なければ買い強制）"),h("li",null,"売買は最大枚数の50%以上"),h("li",null,"COIN補充不可"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"終盤（ラスト5 TERN）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"様子見不可（保有があれば売り、なければ買い強制）"),h("li",null,"売買は最大枚数の50%以上"),h("li",null,"突入時に生存者へCOIN+5"),h("li",null,"COIN補充不可"),h("li",null,"課税・補助なし"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"MODE"),h("ul",{className:"ft-rules-bullets",style:{marginBottom:0}},h("li",null,h("strong",null,"LOCAL"),"：1人 vs CPU"),h("li",null,h("strong",null,"ONLINE"),"：部屋コードで対人（空き席はCPU）。ホストが進行管理")))
     ));
@@ -6962,6 +7011,17 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const [count, setCount] = useState(4);
     const [name, setName] = useState(() => getLoggedInAccountId() || "YOU");
     const [serious, setSerious] = useState(false);
+    const [gameMode, setGameMode] = useState("death");
+    const modeNow = count >= 4 ? gameMode : "casual";
+    const modePicker = React.createElement("div", null,
+      React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "MODE"),
+      React.createElement("div", { className: "grid grid-cols-2 gap-2" }, [["death", "Death game", "5TERNごとに最下位脱落", "#ff2d6f"], ["casual", "casual", "課税・補助あり", "#39ff9c"]].map(function (m) {
+        const on = modeNow === m[0];
+        const off = m[0] === "death" && count < 4;
+        return React.createElement("button", { key: m[0], type: "button", disabled: off, onClick: function () { setGameMode(m[0]); }, className: "py-3 rounded-xl font-mono border " + (on ? "" : "border-neutral-800 text-neutral-500") + (off ? " opacity-30 cursor-not-allowed" : ""), style: on ? { color: m[3], borderColor: m[3], background: m[3] + "1a" } : {} },
+          React.createElement("div", { className: "font-bold text-sm" }, m[1]),
+          React.createElement("div", { className: "text-[9px] text-neutral-600" }, off ? "4人以上限定" : m[2]));
+      })));
     const [aiDiff, setAiDiff] = useState("hard");
     const [tab, setTab] = useState(function () { try { return new URLSearchParams(window.location.search).get("room") ? "online" : "local"; } catch (e) { return "local"; } });
     const [showAccount, setShowAccount] = useState(false);
@@ -6995,10 +7055,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               h("input", { value: sess || name, disabled: !!sess, maxLength: 12, onChange: (e) => setName(e.target.value.slice(0, 12)), className: "w-full h-12 rounded-xl bg-black/60 border border-neutral-800 px-3 font-mono text-lg outline-none focus:border-[#33d1ff]/60", style: { color: "#d7ede2", WebkitTextFillColor: "#d7ede2" } })),
             h("div", null, h("div", { className: lbl }, "席数（ホスト設定・不足分はCPU）"),
               h("div", { className: "grid grid-cols-4 gap-2" }, COUNTS.map((c) => optBtn(count === c, c, () => setCount(c), c + "人", TURN_TABLE[c] + " TERN")))),
-            h("div", null, h("div", { className: lbl }, "難易度（ホスト設定）"),
+            modePicker,
+            h("div", null, h("div", { className: lbl }, "COIN枚数（ホスト設定）"),
               h("div", { className: "grid grid-cols-2 gap-2" }, optBtn(!serious, "n", () => setSerious(false), "NORMAL", "COIN " + CARDS_TABLE[count]), optBtn(serious, "s", () => setSerious(true), "SERIOUS", "COIN " + (CARDS_TABLE[count] + SERIOUS_COIN_BONUS))))
           ) : null,
-          h(OnlineLobby, { cfg: { count, humanName: (sess || name || "YOU"), seriousMode: serious }, onBack: () => setTab("local"), onStart, net })));
+          h(OnlineLobby, { cfg: { count, gameMode: modeNow, humanName: (sess || name || "YOU"), seriousMode: serious }, onBack: () => setTab("local"), onStart, net })));
     }
     return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen bg-[#050506] text-neutral-100 grid-bg scanlines flex items-center justify-center p-6 relative overflow-hidden ft-top" }, /* @__PURE__ */ React.createElement(TopBackdrop, null), /* @__PURE__ */ React.createElement("div", { className: "absolute -top-40 -right-40 w-[36rem] h-[36rem] rounded-full a-breathe-scale", style: { background: "radial-gradient(circle, rgba(57,255,156,0.10), transparent 70%)" } }), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 w-full max-w-2xl a-fade-up-big" }, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-6" }, /* @__PURE__ */ React.createElement("div", { className: "text-center md:text-left" }, /* @__PURE__ */ React.createElement("div", { className: "text-[11px] tracking-[0.5em] text-[#39ff9c]/70 mb-2 font-mono" }, "PRIME FACTOR"), /* @__PURE__ */ React.createElement("h1", { className: "ft-title-glow font-display font-bold text-[2.6rem] sm:text-5xl md:text-6xl leading-[0.95] tracking-tight" }, /* @__PURE__ */ React.createElement("span", { className: "ft-title-factor" }, "FACTOR"), /* @__PURE__ */ React.createElement("span", { className: "ft-title-slash" }, " / "), /* @__PURE__ */ React.createElement("span", { className: "ft-title-trader" }, "TRADER"))), (FT_SHOW_ACCOUNT || FT_SHOW_CPU_IQ || FT_SHOW_TITLES) && /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-2 items-stretch min-w-[200px]" }, FT_SHOW_ACCOUNT && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setShowAccount(true), className: "px-3 py-2 rounded-xl border border-neutral-800 text-[11px] font-mono text-neutral-400 hover:border-[#39ff9c]/40 hover:text-[#39ff9c] text-left" }, sess ? "ACC \xB7 " + sess : "ACCOUNT \xB7 \u30ED\u30B0\u30A4\u30F3"), FT_SHOW_CPU_IQ && /* @__PURE__ */ React.createElement("div", { className: "rounded-xl border border-neutral-800 bg-black/40 px-3 py-2 ft-gl-t" }, /* @__PURE__ */ React.createElement("div", { className: "text-[9px] tracking-widest text-neutral-500 font-mono" }, "CPU \u77E5\u80FD\u6307\u6570"), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-lg text-[#39ff9c]" }, "IQ ", /* @__PURE__ */ React.createElement("b", null, aiIq.iq), " ", /* @__PURE__ */ React.createElement("span", { className: "text-xs text-neutral-500" }, aiIq.rank))), FT_SHOW_TITLES && /* @__PURE__ */ React.createElement("div", { className: "flex justify-center py-1.5 ft-setup-title-badges" }, ftEquippedBadgeRow(32)))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2 mb-4" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setTab("local"), className: "py-3 rounded-xl font-mono text-sm border " + (tab === "local" ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, "LOCAL"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setTab("online"), className: "py-3 rounded-xl font-mono text-sm border " + (tab === "online" ? "border-[#33d1ff] text-[#33d1ff] bg-[#33d1ff]/10" : "border-neutral-800 text-neutral-500") }, "ONLINE")), /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl border border-[#39ff9c]/15 bg-black/50 backdrop-blur p-6 space-y-5 glow-box" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "\u5BFE\u6226\u4EBA\u6570"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2" }, COUNTS.map((c) => /* @__PURE__ */ React.createElement(
       "button",
@@ -7010,7 +7071,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       },
       /* @__PURE__ */ React.createElement("span", { className: "text-xl" }, c, /* @__PURE__ */ React.createElement("span", { className: "text-[0.72em] tracking-wider opacity-90 ml-1" }, "PEOPLE")),
       /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-widest mt-1 text-neutral-600 opacity-80" }, TURN_TABLE[c], " TERN")
-    )))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "\u96E3\u6613\u5EA6"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setSerious(false), className: "py-3 rounded-xl font-mono border " + (!serious ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold" }, "NORMAL"), /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-neutral-600" }, "COIN ", CARDS_TABLE[count])), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setSerious(true), className: "py-3 rounded-xl font-mono border " + (serious ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold" }, "SERIOUS"), /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-neutral-600" }, "COIN ", CARDS_TABLE[count] + SERIOUS_COIN_BONUS)))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "CPU \u96E3\u6613\u5EA6"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("normal"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "normal" ? "border-[#33d1ff] text-[#33d1ff] bg-[#33d1ff]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "NORMAL"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~95")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("hard"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "hard" ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "HARD"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~135")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("nightmare"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "nightmare" ? "border-[#ff2d6f] text-[#ff2d6f] bg-[#ff2d6f]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "EXPERT"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~190")))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "\u30C8\u30EC\u30FC\u30C0\u30FC\u540D"), /* @__PURE__ */ React.createElement(Input, {
+    )))), modePicker, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "COIN\u679A\u6570"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setSerious(false), className: "py-3 rounded-xl font-mono border " + (!serious ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold" }, "NORMAL"), /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-neutral-600" }, "COIN ", CARDS_TABLE[count])), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setSerious(true), className: "py-3 rounded-xl font-mono border " + (serious ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold" }, "SERIOUS"), /* @__PURE__ */ React.createElement("div", { className: "text-[10px] text-neutral-600" }, "COIN ", CARDS_TABLE[count] + SERIOUS_COIN_BONUS)))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "CPU \u96E3\u6613\u5EA6"), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("normal"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "normal" ? "border-[#33d1ff] text-[#33d1ff] bg-[#33d1ff]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "NORMAL"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~95")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("hard"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "hard" ? "border-[#39ff9c] text-[#39ff9c] bg-[#39ff9c]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "HARD"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~135")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setAiDiff("nightmare"), className: "py-3 rounded-xl font-mono border " + (aiDiff === "nightmare" ? "border-[#ff2d6f] text-[#ff2d6f] bg-[#ff2d6f]/10" : "border-neutral-800 text-neutral-500") }, /* @__PURE__ */ React.createElement("div", { className: "font-bold text-sm" }, "EXPERT"), /* @__PURE__ */ React.createElement("div", { className: "text-[9px] text-neutral-600" }, "IQ~190")))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "\u30C8\u30EC\u30FC\u30C0\u30FC\u540D"), /* @__PURE__ */ React.createElement(Input, {
       value: sess || name,
       onChange: (e) => { if (!sess) setName(e.target.value.slice(0, 12)); },
       disabled: !!sess,
@@ -7020,7 +7081,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     ), /* @__PURE__ */ React.createElement(
       Button,
       {
-        onClick: () => onStart({ count, humanName: (sess || name || "YOU"), seriousMode: serious, online: false, aiDiff: aiDiff }),
+        onClick: () => onStart({ count, gameMode: modeNow, humanName: (sess || name || "YOU"), seriousMode: serious, online: false, aiDiff: aiDiff }),
         className: "w-full h-14 text-lg font-extrabold tracking-widest bg-[#39ff9c] text-black hover:bg-[#5dffb0] rounded-xl glow-box ft-cta", style: { fontWeight: 800 }
       },
       "ENTER THE ARENA \u2192"
@@ -7083,11 +7144,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
             );
           }),
           busted.length ? h("div", { className: "pt-1 space-y-1" },
-            h("div", { className: "text-[10px] tracking-widest text-red-400/80 font-mono" }, "破産"),
+            h("div", { className: "text-[10px] tracking-widest text-red-400/80 font-mono" }, busted.some(function (p) { return p.eliminated; }) ? "破産・脱落" : "破産"),
             busted.map(function (p) {
               return h("div", { key: "b" + p.id, className: "flex items-center justify-between rounded-xl border border-red-900/40 bg-red-950/10 px-3 py-2 opacity-80" },
                 h("span", { className: "font-mono text-sm text-red-300 truncate" }, p.name),
-                h("span", { className: "font-mono text-[11px] text-red-400" }, "BUST")
+                h("span", { className: "font-mono text-[11px] text-red-400" }, p.eliminated ? "脱落" : "BUST")
               );
             })
           ) : null
@@ -7222,6 +7283,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     function startGame(cfg) {
       if (cfg && !cfg.online) lastCfgRef.current = cfg;
       gameIdRef.current += 1;
+      FT_DEATH = !!(cfg && cfg.gameMode === "death" && cfg.count >= 4);
       setAiForceHard(!!(cfg && cfg.online));
       try {
         if (cfg && !cfg.online) setLocalAiDiff(cfg.aiDiff || "hard");
@@ -7257,7 +7319,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           let ah = { ...emptyHack(), ...(d.hack || {}) };
           let ao = d.order || { action: "stay", shares: 0 };
           const ast = p.cards.stock || 0;
-          if (isLastFiveTurns(turn, totalTurns) || (ah.coinRescue === "zero10" && ast !== 0) || (ah.coinRescue === "half5" && ast > 5)) ah.coinRescue = "";
+          if (isForcedTurn(turn, totalTurns) || (ah.coinRescue === "zero10" && ast !== 0) || (ah.coinRescue === "half5" && ast > 5)) ah.coinRescue = "";
           orders[p.id] = ah.coinRescue ? { action: "stay", shares: 0 } : clampOrder(ao, p.cash, p.holdings, basePrice, turn, totalTurns);
           if (isEarlyTurns(turn)) {
             ah.heavy = 0;
@@ -7279,7 +7341,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
             hk.reflect = false;
             hk.avantSab = false;
           }
-          if (isLastFiveTurns(turn, totalTurns)) hk.coinRescue = "";
+          if (isForcedTurn(turn, totalTurns)) hk.coinRescue = "";
           const st = p.cards.stock || 0;
           if (hk.coinRescue === "zero10" && st !== 0) hk.coinRescue = "";
           if (hk.coinRescue === "half5" && st > 5) hk.coinRescue = "";
@@ -7357,7 +7419,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         if (myHeavy && (myHeavy.heavy || 0) > 0) {
           res.updated.forEach((p) => {
             const before = players.find((x) => x.id === p.id);
-            if (p.isAI && p.isBankrupt && before && !before.isBankrupt) st.heavyBankruptIds[p.id] = true;
+            if (p.isAI && p.isBankrupt && !p.eliminated && before && !before.isBankrupt) st.heavyBankruptIds[p.id] = true;
           });
         }
         return st;
@@ -7365,11 +7427,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       setTurnPhase("resolve");
       try {
         const lines = [];
-        lines.push("── TERN" + turn + " ── 仮株価 " + basePrice + "円 / N_start " + nStart);
+        lines.push("── TERN" + turn + (isKessanTurn(turn) ? "【決算】" : "") + " ── 仮株価 " + basePrice + "円 / N_start " + nStart);
         (res.updated || []).forEach(function (p) {
           const er = res.execResults && res.execResults[p.id];
           if (!er || p.isBankrupt) {
-            if (p.isBankrupt) lines.push("  " + p.name + "：破産");
+            if (p.isBankrupt) lines.push("  " + p.name + (p.eliminated ? "：脱落（総資産最下位）" : "：破産"));
             return;
           }
           const act = String(er.action || "stay").toUpperCase();
@@ -7655,7 +7717,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         const c = connsRef.current[k];
         if (!c || !c.open || !c.meta || c.meta.playerId == null) return;
         const snap = {
-          v: 1, myId: c.meta.playerId, phase: cur.phase, turn: cur.turn, totalTurns: cur.totalTurns,
+          v: 1, death: FT_DEATH, myId: c.meta.playerId, phase: cur.phase, turn: cur.turn, totalTurns: cur.totalTurns,
           nStart: cur.nStart, basePrice: cur.basePrice, priceHistory: cur.priceHistory, stage: cur.stage,
           result: cur.stage === "resolve" ? cur.result : null,
           txLog: (cur.txLog || []).slice(-60), players: cur.players, turnSeq: cur.turnSeq, submittedIds: cur.submittedIds,
@@ -7665,6 +7727,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       });
     }
     function applySnap(s) {
+      FT_DEATH = !!s.death;
       setPlayers(s.players || []);
       setTotalTurns(s.totalTurns);
       setTurn(s.turn);
@@ -7898,7 +7961,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       }
     ), (turnPhase === "wait" || turnPhase === "spectate") && React.createElement("div", { className: "rounded-2xl border border-[#33d1ff]/25 bg-black/50 backdrop-blur p-6 space-y-3 a-fade-up" },
       React.createElement("div", { className: "text-[10px] tracking-[0.4em] text-neutral-500 font-mono uppercase" }, turnPhase === "wait" ? "Waiting" : "Spectating"),
-      React.createElement("div", { className: "font-display font-bold text-xl text-[#33d1ff]" }, turnPhase === "wait" ? "他のプレイヤーの入力を待っています" : "破産のため観戦中です"),
+      React.createElement("div", { className: "font-display font-bold text-xl text-[#33d1ff]" }, turnPhase === "wait" ? "他のプレイヤーの入力を待っています" : "脱落・破産のため観戦中です"),
       React.createElement("p", { className: "text-xs text-neutral-500" }, turnPhase === "wait" ? "全員の入力が揃うと自動で清算されます。" : "生存プレイヤーの入力が揃うと清算結果が表示されます。"),
       waitList()
     ), turnPhase === "resolve" && result && /* @__PURE__ */ React.createElement(
