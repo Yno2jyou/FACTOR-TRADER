@@ -193,13 +193,16 @@
   .ft-v-aim .ft-step-num { font-size: clamp(80px, 24vw, 150px); text-shadow: 0 0 18px var(--sc); animation: ftsNum 1.7s ease both; }
   .ft-v-aim .ft-step-kicker, .ft-v-aim .ft-step-en, .ft-v-aim .ft-step-ja { animation: ftsTxt 1.7s ease both; }
   .ft-v-aim .ft-step-en { font-size: clamp(18px, 5.4vw, 34px); }
-  /* STEP 03 清算(黄): コイントス */
+  /* STEP 03 清算(黄): 斜めスライス */
   .ftr-veil { position: absolute; inset: 0; background: rgba(8,7,3,.93); }
+  .ftr-sl { position: absolute; left: -30%; width: 160%; height: 14px; background: linear-gradient(90deg, transparent, #ffd400, transparent); }
+  .ftr-s1 { top: 24%; animation: ftrS1 1.7s cubic-bezier(.7,0,.2,1) both; }
+  .ftr-s2 { bottom: 24%; animation: ftrS2 1.7s cubic-bezier(.7,0,.2,1) both; }
+  @keyframes ftrS1 { 0% { transform: translateX(-110%) rotate(-10deg); } 35%, 70% { transform: rotate(-10deg); } 100% { transform: translateX(110%) rotate(-10deg); } }
+  @keyframes ftrS2 { 0% { transform: translateX(110%) rotate(-10deg); } 35%, 70% { transform: rotate(-10deg); } 100% { transform: translateX(-110%) rotate(-10deg); } }
   .ft-v-resolve .ft-step-num { font-size: clamp(80px, 24vw, 150px); text-shadow: 0 0 18px var(--sc); animation: ftsNum 1.7s ease both; }
   .ft-v-resolve .ft-step-kicker, .ft-v-resolve .ft-step-en, .ft-v-resolve .ft-step-ja { animation: ftsTxt 1.7s ease both; }
   .ft-v-resolve .ft-step-en { font-size: clamp(18px, 5.4vw, 34px); }
-  .ft-v-resolve .ft-step-num { width: 1.6em; height: 1.6em; line-height: 1.6em; font-size: clamp(70px, 20vw, 120px); margin: 8px auto; border-radius: 50%; border: 6px double #ffd400; animation: ftrCoin 1.7s cubic-bezier(.2,.8,.2,1) both; }
-  @keyframes ftrCoin { 0% { opacity: 0; transform: translateY(60px) rotateY(0); } 12% { opacity: 1; } 50%, 78% { opacity: 1; transform: translateY(0) rotateY(1080deg); } 100% { opacity: 0; transform: translateY(-30px) rotateY(1080deg); } }
   .ft-intent { animation: ftIntentIn .45s cubic-bezier(.2,1.2,.3,1) both; }
   @media (prefers-reduced-motion: reduce) {
     .ft-step-overlay { display: none; }
@@ -5560,7 +5563,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     } else if (ph === "coin") {
       layers = [h("div", { key: "v", className: "ftc-veil" }), h("div", { key: "s", className: "ftc-strobe" }), h("div", { key: "ht", className: "ftc-haz ftc-haz-t" }), h("div", { key: "hb", className: "ftc-haz ftc-haz-b" })];
     } else {
-      layers = [h("div", { key: "v", className: "ftr-veil" })];
+      layers = [h("div", { key: "v", className: "ftr-veil" }), h("div", { key: "s1", className: "ftr-sl ftr-s1" }), h("div", { key: "s2", className: "ftr-sl ftr-s2" })];
     }
     const enNode = ph === "order"
       ? h("div", { className: "ft-step-enwrap" }, h("span", { className: "ft-step-en" }, meta.en), h("span", { className: "fto-cursor" }, "_"))
@@ -7015,12 +7018,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const modeNow = count >= 4 ? gameMode : "casual";
     const modePicker = React.createElement("div", null,
       React.createElement("div", { className: "text-[10px] tracking-[0.3em] text-neutral-500 uppercase mb-2 font-mono" }, "MODE"),
-      React.createElement("div", { className: "grid grid-cols-2 gap-2" }, [["death", "Death game", "5TERNごとに最下位脱落", "#ff2d6f"], ["casual", "casual", "課税・補助あり", "#39ff9c"]].map(function (m) {
+      React.createElement("div", { className: "grid grid-cols-2 gap-2" }, [["death", "Death game", "#ff2d6f"], ["casual", "casual", "#39ff9c"]].map(function (m) {
         const on = modeNow === m[0];
         const off = m[0] === "death" && count < 4;
-        return React.createElement("button", { key: m[0], type: "button", disabled: off, onClick: function () { setGameMode(m[0]); }, className: "py-3 rounded-xl font-mono border " + (on ? "" : "border-neutral-800 text-neutral-500") + (off ? " opacity-30 cursor-not-allowed" : ""), style: on ? { color: m[3], borderColor: m[3], background: m[3] + "1a" } : {} },
-          React.createElement("div", { className: "font-bold text-sm" }, m[1]),
-          React.createElement("div", { className: "text-[9px] text-neutral-600" }, off ? "4人以上限定" : m[2]));
+        return React.createElement("button", { key: m[0], type: "button", disabled: off, onClick: function () { setGameMode(m[0]); }, className: "py-4 rounded-xl font-mono border " + (on ? "" : "border-neutral-800 text-neutral-500") + (off ? " opacity-30 cursor-not-allowed" : ""), style: on ? { color: m[2], borderColor: m[2], background: m[2] + "1a" } : {} },
+          React.createElement("div", { className: "font-bold text-2xl" }, m[1]),
+          off ? React.createElement("div", { className: "text-[10px] text-neutral-600" }, "4人以上限定") : null);
       })));
     const [aiDiff, setAiDiff] = useState("hard");
     const [tab, setTab] = useState(function () { try { return new URLSearchParams(window.location.search).get("room") ? "online" : "local"; } catch (e) { return "local"; } });
