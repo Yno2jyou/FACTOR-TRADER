@@ -135,20 +135,16 @@
   .ft-step-ja { margin-top: 8px; font-size: 14px; letter-spacing: .3em; color: #a3a3a3; animation: ftStepText 1.25s ease .08s both; }
   .ft-step-bar { margin: 16px auto 0; height: 3px; width: 0; background: var(--sc); box-shadow: 0 0 14px var(--sc); animation: ftStepBar 1.25s ease both; }
   /* ---- STEPごとに別の全画面演出 ---- */
-  /* 市場開示(シアン): シャッターが閉じて開く */
-  .ftm-shutter { position: absolute; left: 0; right: 0; height: 50.6%; background: #050506; }
-  .ftm-top { top: 0; border-bottom: 2px solid #33d1ff; box-shadow: 0 8px 40px rgba(51,209,255,.45); animation: ftmTop 1.25s cubic-bezier(.77,0,.18,1) both; }
-  .ftm-bot { bottom: 0; border-top: 2px solid #33d1ff; box-shadow: 0 -8px 40px rgba(51,209,255,.45); animation: ftmBot 1.25s cubic-bezier(.77,0,.18,1) both; }
-  .ftm-line { position: absolute; left: 0; right: 0; top: 50%; height: 3px; margin-top: -1px; background: #33d1ff; box-shadow: 0 0 26px 5px #33d1ff; transform: scaleX(0); opacity: 0; animation: ftmLine 1.25s ease both; }
-  @keyframes ftmTop { 0% { transform: translateY(-101%); } 26% { transform: translateY(0); } 52% { transform: translateY(0); } 92%, 100% { transform: translateY(-101%); } }
-  @keyframes ftmBot { 0% { transform: translateY(101%); } 26% { transform: translateY(0); } 52% { transform: translateY(0); } 92%, 100% { transform: translateY(101%); } }
-  @keyframes ftmLine { 0%, 20% { transform: scaleX(0); opacity: 1; } 29% { transform: scaleX(1); opacity: 1; } 38%, 100% { transform: scaleX(1); opacity: 0; } }
-  @keyframes ftmNum { 0%, 24% { opacity: 0; transform: scale(1.8); filter: blur(14px); } 38% { opacity: 1; transform: scale(1); filter: blur(0); } 56% { opacity: 1; transform: scale(1); } 74%, 100% { opacity: 0; transform: scale(.88); filter: blur(6px); } }
-  @keyframes ftmText { 0%, 26% { opacity: 0; transform: scaleX(.6); } 40% { opacity: 1; transform: none; } 56% { opacity: 1; } 72%, 100% { opacity: 0; } }
-  @keyframes ftmBar { 0%, 30% { width: 0; opacity: 1; } 46%, 58% { width: min(72vw, 380px); opacity: 1; } 72%, 100% { width: min(72vw, 380px); opacity: 0; } }
-  .ft-v-market .ft-step-num { animation: ftmNum 1.25s cubic-bezier(.2,.9,.2,1) both; }
-  .ft-v-market .ft-step-kicker, .ft-v-market .ft-step-en, .ft-v-market .ft-step-ja { animation: ftmText 1.25s ease both; }
-  .ft-v-market .ft-step-bar { animation: ftmBar 1.25s ease both; }
+  /* 市場開示(青): チャート走査 */
+  .ftm-veil { position: absolute; inset: 0; background: rgba(4,7,10,.93); }
+  .ftm-chart { position: absolute; left: 0; width: 100%; top: 22%; height: 56%; animation: ftmDraw 1.25s ease both; }
+  .ftm-chart polyline { fill: none; stroke: #33d1ff; stroke-width: 3; vector-effect: non-scaling-stroke; }
+  @keyframes ftmDraw { 0% { clip-path: inset(0 100% 0 0); opacity: .7; } 55%, 75% { clip-path: inset(0 0 0 0); opacity: .7; } 100% { clip-path: inset(0 0 0 0); opacity: 0; } }
+  @keyframes ftsNum { 0%, 8% { opacity: 0; transform: translateY(16px); } 30%, 76% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+  @keyframes ftsTxt { 0%, 12% { opacity: 0; } 32%, 76% { opacity: 1; } 100% { opacity: 0; } }
+  .ft-v-market .ft-step-num { font-size: clamp(80px, 24vw, 150px); text-shadow: 0 0 18px var(--sc); animation: ftsNum 1.25s ease both; }
+  .ft-v-market .ft-step-kicker, .ft-v-market .ft-step-en, .ft-v-market .ft-step-ja { animation: ftsTxt 1.25s ease both; }
+  .ft-v-market .ft-step-en { font-size: clamp(18px, 5.4vw, 34px); }
 
   /* STEP 01 注文(グリーン): 縦ブラインドが左から順に降りる＋ターミナル打鍵 */
   .fto-cols { position: absolute; inset: 0; display: flex; }
@@ -186,20 +182,24 @@
   .ft-v-coin .ft-step-kicker, .ft-v-coin .ft-step-en, .ft-v-coin .ft-step-ja { animation: ftcText 1.25s steps(1) both; }
   .ft-v-coin .ft-step-bar { animation-delay: .12s; }
 
-  /* STEP 03 清算(ゴールド): 虹彩が開き、スタンプ衝撃＋波紋＋光線 */
-  .ftr-iris { position: absolute; inset: 0; background: radial-gradient(circle at center, #211a00 0%, #050506 72%); clip-path: circle(0% at 50% 50%); animation: ftrIris 1.25s cubic-bezier(.6,0,.2,1) both; }
-  .ftr-rays { position: absolute; left: 50%; top: 50%; width: 120vmax; height: 120vmax; margin: -60vmax 0 0 -60vmax; background: repeating-conic-gradient(from 0deg, rgba(255,212,0,.24) 0 6deg, transparent 6deg 18deg); -webkit-mask-image: radial-gradient(circle, #000 0, transparent 58%); mask-image: radial-gradient(circle, #000 0, transparent 58%); opacity: 0; animation: ftrRays 1.25s linear both; }
-  .ftr-ring { position: absolute; left: 50%; top: 50%; width: 40vmin; height: 40vmin; margin: -20vmin 0 0 -20vmin; border-radius: 50%; border: 3px solid #ffd400; box-shadow: 0 0 30px #ffd400, inset 0 0 30px rgba(255,212,0,.5); opacity: 0; animation: ftrRing .75s cubic-bezier(.1,.6,.3,1) both; }
-  .ftr-flash { position: absolute; inset: 0; background: #fff8d6; opacity: 0; animation: ftrFlash 1.25s ease both; }
-  @keyframes ftrIris { 0% { clip-path: circle(0% at 50% 50%); } 30%, 62% { clip-path: circle(102% at 50% 50%); } 100% { clip-path: circle(0% at 50% 50%); } }
-  @keyframes ftrRays { 0% { opacity: 0; transform: rotate(0) scale(.4); } 30% { opacity: 1; } 80% { opacity: .8; } 100% { opacity: 0; transform: rotate(40deg) scale(1.1); } }
-  @keyframes ftrRing { 0% { opacity: .95; transform: scale(.2); } 100% { opacity: 0; transform: scale(2.8); } }
-  @keyframes ftrFlash { 0%, 26% { opacity: 0; } 29% { opacity: .75; } 42%, 100% { opacity: 0; } }
-  @keyframes ftrNum { 0%, 22% { opacity: 0; transform: scale(3) rotate(-10deg); } 30% { opacity: 1; transform: scale(.9) rotate(2deg); } 36% { transform: scale(1.05) rotate(-1deg); } 42% { transform: scale(1) rotate(0); } 78% { opacity: 1; transform: scale(1.02); } 100% { opacity: 0; transform: scale(1.12); } }
-  @keyframes ftrText { 0%, 30% { opacity: 0; transform: translateY(20px); } 44% { opacity: 1; transform: none; } 78% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
-  .ft-v-resolve .ft-step-num { animation: ftrNum 1.25s cubic-bezier(.2,.9,.2,1) both; }
-  .ft-v-resolve .ft-step-kicker, .ft-v-resolve .ft-step-en, .ft-v-resolve .ft-step-ja { animation: ftrText 1.25s ease both; }
-  .ft-v-resolve .ft-step-bar { animation-delay: .22s; }
+  /* 市場介入(ピンク・通常TERN): 照準ロックオン */
+  .fta-veil { position: absolute; inset: 0; background: rgba(8,4,7,.93); }
+  .fta-ring { position: absolute; left: 50%; top: 50%; width: 78vmin; height: 78vmin; margin: -39vmin; border-radius: 50%; border: 2px dashed #ff2d6f; animation: ftaRing 1.25s cubic-bezier(.2,.8,.2,1) both; }
+  .fta-h, .fta-v { position: absolute; background: rgba(255,45,111,.45); animation: ftaLine 1.25s ease both; }
+  .fta-h { left: 0; right: 0; top: 50%; height: 1px; }
+  .fta-v { top: 0; bottom: 0; left: 50%; width: 1px; }
+  @keyframes ftaRing { 0% { opacity: 0; transform: scale(1.8) rotate(-90deg); } 40%, 78% { opacity: .8; transform: scale(1) rotate(0); } 100% { opacity: 0; transform: scale(.9) rotate(20deg); } }
+  @keyframes ftaLine { 0% { opacity: 0; } 35%, 75% { opacity: 1; } 100% { opacity: 0; } }
+  .ft-v-aim .ft-step-num { font-size: clamp(80px, 24vw, 150px); text-shadow: 0 0 18px var(--sc); animation: ftsNum 1.25s ease both; }
+  .ft-v-aim .ft-step-kicker, .ft-v-aim .ft-step-en, .ft-v-aim .ft-step-ja { animation: ftsTxt 1.25s ease both; }
+  .ft-v-aim .ft-step-en { font-size: clamp(18px, 5.4vw, 34px); }
+  /* STEP 03 清算(黄): コイントス */
+  .ftr-veil { position: absolute; inset: 0; background: rgba(8,7,3,.93); }
+  .ft-v-resolve .ft-step-num { font-size: clamp(80px, 24vw, 150px); text-shadow: 0 0 18px var(--sc); animation: ftsNum 1.25s ease both; }
+  .ft-v-resolve .ft-step-kicker, .ft-v-resolve .ft-step-en, .ft-v-resolve .ft-step-ja { animation: ftsTxt 1.25s ease both; }
+  .ft-v-resolve .ft-step-en { font-size: clamp(18px, 5.4vw, 34px); }
+  .ft-v-resolve .ft-step-num { width: 1.6em; height: 1.6em; line-height: 1.6em; font-size: clamp(70px, 20vw, 120px); margin: 8px auto; border-radius: 50%; border: 6px double #ffd400; animation: ftrCoin 1.25s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes ftrCoin { 0% { opacity: 0; transform: translateY(60px) rotateY(0); } 12% { opacity: 1; } 50%, 78% { opacity: 1; transform: translateY(0) rotateY(1080deg); } 100% { opacity: 0; transform: translateY(-30px) rotateY(1080deg); } }
   .ft-intent { animation: ftIntentIn .45s cubic-bezier(.2,1.2,.3,1) both; }
   @media (prefers-reduced-motion: reduce) {
     .ft-step-overlay { display: none; }
@@ -5546,26 +5546,26 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const isMarket = show.phase === "market";
     const h = React.createElement;
     const ph = show.phase;
+    // 派手な介入演出は、Death gameで最下位が脱落するTERNだけ
+    const isElimTurn = FT_DEATH && !window.__ftTut && show.turn > 0 && show.turn % 5 === 0;
     let layers = [];
     if (ph === "market") {
-      layers = [h("div", { key: "t", className: "ftm-shutter ftm-top" }), h("div", { key: "b", className: "ftm-shutter ftm-bot" }), h("div", { key: "l", className: "ftm-line" })];
+      layers = [h("div", { key: "v", className: "ftm-veil" }), h("svg", { key: "c", className: "ftm-chart", viewBox: "0 0 100 100", preserveAspectRatio: "none" }, h("polyline", { points: "0,80 12,68 22,74 34,50 45,60 56,35 68,46 80,18 90,28 100,6" }))];
     } else if (ph === "order") {
       const cols = [];
       for (let i = 0; i < 12; i++) cols.push(h("div", { key: i, className: "fto-col", style: { animationDelay: (i * 0.018) + "s" } }));
       layers = [h("div", { key: "c", className: "fto-cols" }, cols), h("div", { key: "s", className: "fto-scan" })];
+    } else if (ph === "coin" && !isElimTurn) {
+      layers = [h("div", { key: "v", className: "fta-veil" }), h("div", { key: "r", className: "fta-ring" }), h("div", { key: "h", className: "fta-h" }), h("div", { key: "s", className: "fta-v" })];
     } else if (ph === "coin") {
       layers = [h("div", { key: "v", className: "ftc-veil" }), h("div", { key: "s", className: "ftc-strobe" }), h("div", { key: "ht", className: "ftc-haz ftc-haz-t" }), h("div", { key: "hb", className: "ftc-haz ftc-haz-b" })];
     } else {
-      layers = [h("div", { key: "i", className: "ftr-iris" }), h("div", { key: "r", className: "ftr-rays" }),
-        h("div", { key: "r1", className: "ftr-ring", style: { animationDelay: ".33s" } }),
-        h("div", { key: "r2", className: "ftr-ring", style: { animationDelay: ".43s" } }),
-        h("div", { key: "r3", className: "ftr-ring", style: { animationDelay: ".53s" } }),
-        h("div", { key: "f", className: "ftr-flash" })];
+      layers = [h("div", { key: "v", className: "ftr-veil" })];
     }
     const enNode = ph === "order"
       ? h("div", { className: "ft-step-enwrap" }, h("span", { className: "ft-step-en" }, meta.en), h("span", { className: "fto-cursor" }, "_"))
       : h("div", { className: "ft-step-en" }, meta.en);
-    return h("div", { key: show.k, "aria-hidden": "true", className: "ft-step-overlay ft-v-" + ph, style: { "--sc": meta.color } },
+    return h("div", { key: show.k, "aria-hidden": "true", className: "ft-step-overlay ft-v-" + (ph === "coin" && !isElimTurn ? "aim" : ph), style: { "--sc": meta.color } },
       layers,
       h("div", { className: "ft-step-inner" },
         h("div", { className: "ft-step-kicker" }, isMarket ? "TERN " + show.turn + " / " + totalTurns + (isKessanTurn(show.turn) ? " · 決算" : "") : "STEP"),
@@ -7903,34 +7903,13 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       },
       "TOP"
     ))), /* @__PURE__ */ React.createElement(MarketPanel, { nStart, basePrice, turn, totalTurns, priceHistory }), /* @__PURE__ */ React.createElement("div", { className: "hidden sm:block" }, /* @__PURE__ */ React.createElement(PlayerStrip, { players, humanId, basePrice, intents: stripIntents, tvMap: (turnPhase === "resolve" && result) ? ftResolveTvMap(result) : void 0 })), /* @__PURE__ */ React.createElement("div", { key: turnPhase, className: "a-step-in", style: { animationDelay: FT_STEP_META[turnPhase] ? ".8s" : "0s" } }, turnPhase === "market" && (function () {
-      const factors = factorize(nStart || 0);
-      const factorStr = factors.length ? factors.join(" × ") : String(nStart || 0);
-      const hist = priceHistory || [];
-      // 履歴末尾は今TERNの仮株価。前回はその1つ前
-      const prevPrice = hist.length >= 2 ? hist[hist.length - 2] : null;
-      let compareLine = "";
-      if (prevPrice != null && basePrice != null) {
-        if (basePrice > prevPrice) {
-          compareLine = "前回株価 " + prevPrice + "円 と比べて上振れしています。";
-        } else if (basePrice < prevPrice) {
-          compareLine = "前回株価 " + prevPrice + "円 と比べて下振れしています。";
-        } else {
-          compareLine = "前回株価 " + prevPrice + "円 と同じ水準です。";
-        }
-      } else {
-        compareLine = "今TERNが最初の開示です（前回株価はありません）。";
-      }
-      const desc = "今TERNのベース数字 " + (nStart || 0) + " が公開されました。 仮株価は " + (basePrice || 0) + "円（" + factorStr + "）。 " + compareLine;
       return React.createElement("div", { className: "rounded-2xl border border-neutral-800 bg-black/50 backdrop-blur p-6 text-center a-fade-up space-y-4" },
         React.createElement("div", { className: "text-[10px] tracking-[0.4em] text-neutral-500 font-mono uppercase" }, "Market Open"),
         React.createElement("button", {
           onClick: function () { setTurnPhase("order"); },
           className: "h-12 px-10 font-extrabold tracking-widest bg-[#00ff41] text-black hover:bg-[#33ff6a] rounded-xl transition-all glow-box",
           style: { fontWeight: 800 }
-        }, "注文フェーズへ"),
-        React.createElement("p", {
-          className: "text-sm text-neutral-300 leading-relaxed text-left md:text-center max-w-xl mx-auto font-mono"
-        }, desc)
+        }, "注文フェーズへ")
       );
     })(), turnPhase === "order" && /* @__PURE__ */ React.createElement(
       OrderPhase,
