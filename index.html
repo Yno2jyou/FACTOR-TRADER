@@ -7021,8 +7021,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       React.createElement("div", { className: "grid grid-cols-2 gap-2" }, [["death", "Death game", "#ff2d6f"], ["casual", "casual", "#39ff9c"]].map(function (m) {
         const on = modeNow === m[0];
         const off = m[0] === "death" && count < 4;
-        return React.createElement("button", { key: m[0], type: "button", disabled: off, onClick: function () { setGameMode(m[0]); }, className: "py-4 rounded-xl font-mono border " + (on ? "" : "border-neutral-800 text-neutral-500") + (off ? " opacity-30 cursor-not-allowed" : ""), style: on ? { color: m[2], borderColor: m[2], background: m[2] + "1a" } : {} },
-          React.createElement("div", { className: "font-bold text-2xl" }, m[1]),
+        return React.createElement("button", { key: m[0], type: "button", disabled: off, onClick: function () { setGameMode(m[0]); }, className: "py-3 rounded-xl font-mono border " + (on ? "" : "border-neutral-800 text-neutral-500") + (off ? " opacity-30 cursor-not-allowed" : ""), style: on ? { color: m[2], borderColor: m[2], background: m[2] + "1a" } : {} },
+          React.createElement("div", { className: "font-bold" }, m[1]),
           off ? React.createElement("div", { className: "text-[10px] text-neutral-600" }, "4人以上限定") : null);
       })));
     const [aiDiff, setAiDiff] = useState("hard");
