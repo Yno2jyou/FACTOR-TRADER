@@ -992,6 +992,11 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   function locate(bar) {
     for (var i = 0; i < SONG.length; i++) { if (bar < SONG[i].bars) return { sec: SONG[i], bar: bar }; bar -= SONG[i].bars; }
   }
+  function bass(f, t, d, v) {
+    tone(f, { t: t, d: d * 1.15, v: v * 0.72, a: 0.045, r: 0.15, bus: mbus });
+    tone(f * 2, { t: t, d: d * 0.8, v: v * 0.2, a: 0.03, r: 0.25, bus: mbus });
+  }
+  function softKick(t, v) { tone(88, { t: t, to: 48, d: 0.24, v: v, a: 0.02, r: 0.1, bus: mbus }); }
   function beat(at, i) {
     var t = at - ac.currentTime, hot = level === 2;
     var s16 = i % 16, here = locate(Math.floor(i / 16) % TOTAL), sec = here.sec, ch = sec.prog[here.bar % 4];
@@ -999,8 +1004,8 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     var dur = 60 / (hot ? 108 : 92) / 4, has = function (x) { return sec.play.indexOf(x) >= 0; };
     var fill = here.bar === sec.bars - 1; /* 区切り前の小節 */
     if (s16 === 0) pad(ch[1], { t: t, d: dur * 19, v: 0.11, a: dur * 5, from: 220, peak: hot ? 1900 : (has("h") ? 1400 : 950), r: 0.6, bus: mbus });
-    if ((has("k") || hot) && (s16 === 0 || s16 === 8 || (hot && (s16 === 4 || s16 === 12)))) tone(105, { t: t, to: 42, d: 0.22, v: 0.3, bus: mbus });
-    if ((has("b") || hot) && (s16 === 0 || s16 === 3 || s16 === 8 || s16 === 11 || (hot && s16 % 2 === 0))) tone(ch[0] * (s16 === 11 ? 2 : 1), { t: t, d: dur * 2.4, v: 0.2, a: 0.012, w: "triangle", bus: mbus });
+    if ((has("k") || hot) && (s16 === 0 || s16 === 8 || (hot && (s16 === 4 || s16 === 12)))) softKick(t, 0.17);
+    if ((has("b") || hot) && (s16 === 0 || s16 === 3 || s16 === 8 || s16 === 11 || (hot && s16 % 2 === 0))) bass(ch[0] * (s16 === 11 ? 2 : 1), t, dur * 2.4, 0.16);
     if ((has("h") && s16 % 4 === 2) || (hot && s16 % 2 === 1)) noise({ t: t, type: "highpass", f: 7500, d: 0.035, v: s16 % 4 === 2 ? 0.045 : 0.022, a: 0.001, pan: s16 % 8 < 4 ? -0.35 : 0.35, bus: mbus });
     if (has("c") && s16 === 12) noise({ t: t, f: 1700, q: 1.2, d: 0.09, v: 0.05, a: 0.001, r: 0.5, bus: mbus });
     if (fill && s16 === 0) noise({ t: t, type: "highpass", f: 500, to: 5000, d: dur * 15, v: 0.03, a: dur * 14, r: 0.5, bus: mbus });
@@ -1038,8 +1043,8 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     if (s16 === 0) pad(ch[1], { t: t, d: dur * 18, v: 0.09, a: dur * 5, from: 250, peak: 1300, r: 0.7, bus: mbus });
     /* エレピ風の和音 */
     if (has("e") && (s16 === 0 || s16 === 7 || s16 === 10)) ch[1].forEach(function (f, n) { tone(f * 2, { t: t + n * 0.008, d: s16 === 0 ? 0.7 : 0.3, v: 0.022, a: 0.006, r: 0.5, pan: (n - 1.5) * 0.25, bus: mbus }); });
-    if (has("b") && (s16 === 0 || s16 === 6 || s16 === 8 || s16 === 14)) tone(ch[0] * (s16 === 14 ? 3 : s16 === 6 ? 2 : 1), { t: t, d: dur * 2.6, v: 0.18, a: 0.012, w: "triangle", bus: mbus });
-    if (has("k") && (s16 === 0 || s16 === 10)) tone(100, { t: t, to: 44, d: 0.2, v: 0.22, bus: mbus });
+    if (has("b") && (s16 === 0 || s16 === 6 || s16 === 8 || s16 === 14)) bass(ch[0] * (s16 === 14 ? 3 : s16 === 6 ? 2 : 1), t, dur * 2.6, 0.14);
+    if (has("k") && (s16 === 0 || s16 === 10)) softKick(t, 0.12);
     if (has("h") && s16 % 2 === 0) noise({ t: t + (s16 % 4 === 2 ? dur * 0.25 : 0), type: "highpass", f: 8000, d: 0.03, v: s16 % 4 === 2 ? 0.032 : 0.014, a: 0.001, pan: s16 % 8 < 4 ? -0.3 : 0.3, bus: mbus });
     if (has("r") && (s16 === 4 || s16 === 12)) noise({ t: t, f: 1900, q: 2.5, d: 0.05, v: 0.055, a: 0.001, r: 0.4, bus: mbus });
     if (has("a") && s16 % 2 === 0) tone(ch[1][[0, 1, 2, 3, 2, 1, 2, 3][s16 / 2]] * 4, { t: t, d: 0.14, v: 0.016, r: 0.8, pan: Math.sin(i * 0.7) * 0.6, bus: mbus });
@@ -1121,7 +1126,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     if (want && init()) {
       if (want !== mode) { drop(); mode = want; }
       if (!mbus) { mbus = ac.createGain(); mbus.gain.value = 0; mbus.connect(bus); }
-      if (ac.state !== "running") ac.resume();
+      if (ac.state !== "running" && !document.hidden) ac.resume();
       fade(0.95, 0.8);
       if (!timer) timer = setInterval(tick, 60);
     } else {
@@ -1161,7 +1166,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   };
 
   /* ブラウザは最初の操作まで音を出せないため、そこで有効化する */
-  function unlock() { try { if ((!off || !mOff) && init() && ac.state !== "running") ac.resume(); } catch (e) {} }
+  function unlock() { try { if ((!off || !mOff) && !document.hidden && init() && ac.state !== "running") ac.resume(); } catch (e) {} }
   ["pointerdown", "keydown", "touchend"].forEach(function (ev) { window.addEventListener(ev, unlock, true); });
 
   function kind(b) {
@@ -1182,6 +1187,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     if (!b || b.hasAttribute("data-ft-audio")) return;
     unlock();
     var k = b.disabled ? "denied" : kind(b);
+    if (document.hidden) return;
     if (ac && ac.state !== "running") ac.resume().then(function () { window.ftSfx(k); }); else window.ftSfx(k);
   }, true);
   /* 押せないボタンは click が発生しないので pointerdown で拾う */
@@ -1217,6 +1223,10 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   cue("rank_up", [587.33, 880], 0.22); cue("rank_first", [587.33, 880, 1174.66]); cue("win", [587.33, 880, 1174.66], 0.5);
   cue("rank_down", [440, 293.66]); cue("lose", [440, 349.23, 293.66]); cue("unlock", [880, 1174.66], 0.28);
   window.__ftSfxNames = Object.keys(S);
+  function onShow() { if (!ac) return; if (document.hidden) ac.suspend(); else ac.resume(); }
+  document.addEventListener("visibilitychange", onShow);
+  window.addEventListener("pagehide", function () { if (ac) ac.suspend(); });
+  window.addEventListener("pageshow", onShow);
   /* オープニング用: 音を出せる状態かを調べる */
   window.ftAudioReady = function () { try { return (off && mOff) || !init() || ac.state === "running"; } catch (e) { return true; } };
   window.ftAudioResume = function () { try { return ac ? ac.resume() : Promise.resolve(); } catch (e) { return Promise.resolve(); } };
@@ -4350,7 +4360,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const d = FT_STYLES.map(function (_, i) { return i; });
     for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = d[i]; d[i] = d[j]; d[j] = t; }
     let k = 0;
-    list.forEach(function (p) { if (p.isAI) p.style = d[k++ % d.length]; });
+    const tm = ["spender", "gambler", "saver", "normal"].sort(function () { return Math.random() - 0.5; });
+    list.forEach(function (p) { if (p.isAI) { p.temper = tm[k % tm.length]; p.style = d[k++ % d.length]; } });
     return list;
   }
   /** CPUの基本売買: 安値で全力買い・高値で全売り。妨害されても払える株数に抑える */
@@ -4384,7 +4395,29 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const shares = (safe < want * 0.3 && coins >= 10) ? want : Math.min(want, safe);
     return shares > 0 ? { action: "buy", shares: shares } : { action: "stay", shares: 0 };
   }
+  /* CPUの気質: act=様子見の場面でも動く確率 / min,max=その時に使う割合 / coin=操作COINの目安 / jam=思いつきの妨害確率 */
+  const FT_TEMPERS = {
+    spender: { act: 0.4,  min: 0.3, max: 0.6, coin: 6, jam: 0.1 },
+    gambler: { act: 0.5,  min: 0.7, max: 1.0, coin: 3, jam: 0.25 },
+    saver:   { act: 0.05, min: 0.2, max: 0.4, coin: 0, jam: 0 },
+    normal:  { act: 0.15, min: 0.3, max: 0.6, coin: 2, jam: 0.05 }
+  };
+  function ftTemperOf(p) {
+    return FT_TEMPERS[p && p.temper] || FT_TEMPERS[["spender", "gambler", "saver", "normal"][Math.abs(Number(p && p.id) || 0) % 4]];
+  }
   function aiDecideTrade(rnd, nStart, priceBefore, cash, holdings, refPrice, ctx) {
+    const order = aiDecideTradeBase(rnd, nStart, priceBefore, cash, holdings, refPrice, ctx);
+    const tm = ftTemperOf(ctx && ctx.self);
+    if (!order || order.action !== "stay" || !(priceBefore > 0) || Math.random() >= tm.act) return order;
+    const part = tm.min + Math.random() * (tm.max - tm.min);
+    // 妨害を2回受けても払える株数までにする
+    const worst = Math.max(priceBefore, sopf(nStart + 1), sopf(nStart + 2));
+    const safe = Math.min(Math.floor(cash / priceBefore), Math.floor((cash + holdings * priceBefore) / worst));
+    const buy = Math.floor(safe * part);
+    if (holdings > 0 && (buy < 1 || Math.random() < 0.5)) return { action: "sell", shares: Math.max(1, Math.floor(holdings * part)) };
+    return buy > 0 ? { action: "buy", shares: buy } : order;
+  }
+  function aiDecideTradeBase(rnd, nStart, priceBefore, cash, holdings, refPrice, ctx) {
   ctx = ctx || {};
   const P = ftDP();
   if (Math.random() >= (P.rescue === "loose" ? 0.7 : P.mistake)) {
@@ -4635,6 +4668,23 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return Object.assign({ type: t, hash: h }, p);
   }
   function aiDecideCards(cards, turn, totalTurns, order, nStart, priceBefore, allOrders, selfId, playersList) {
+    const out = aiDecideCardsBase(cards, turn, totalTurns, order, nStart, priceBefore, allOrders, selfId, playersList);
+    if (!out || out.avant || out.avantSab) return out;
+    const self = (playersList || []).find(function (p) { return p && String(p.id) === String(selfId); });
+    const tm = ftTemperOf(self || { id: selfId });
+    const stock = cards.stock != null ? cards.stock : 0;
+    const guard = (out.defense ? 5 : 0) + (out.reflect ? 5 : 0);
+    let heavy = Number(out.heavy) > 0 ? 1 : 0;
+    let quick = Number(out.quick) || 0;
+    if (!heavy && Math.random() < tm.jam && stock - guard - quick >= 10) heavy = 1;
+    const free = Math.max(0, stock - guard - heavy * 5 - 5); // 防衛用に5枚は残す
+    if (order && order.action !== "stay" && tm.coin) quick = Math.max(quick, Math.min(free, tm.coin + Math.floor(Math.random() * 3)));
+    if (tm === FT_TEMPERS.saver && turn / totalTurns < 0.75) quick = Math.floor(quick * 0.3);
+    out.heavy = heavy;
+    out.quick = quick;
+    return out;
+  }
+  function aiDecideCardsBase(cards, turn, totalTurns, order, nStart, priceBefore, allOrders, selfId, playersList) {
   const progress = turn / totalTurns;
   const remainingTurns = Math.max(1, totalTurns - turn + 1);
   const selfAction = ((order) && (order).action) || "stay";
