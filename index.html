@@ -3867,7 +3867,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   if (!p || p.isBankrupt || !p.isAI) return "";
   const endgame = isForcedTurn(turn, totalTurns);
   const st = p.cards && p.cards.stock != null ? p.cards.stock : 0;
-  if (endgame || st > 5) return "";
+  // 総資産の50〜75%を失う補充は割に合わないため、NORMAL以外は行わない
+  if (endgame || st > 5 || ftDP().rescue !== "loose") return "";
   // ラスト5直前は防衛用に補充を積極化
   const remaining = Math.max(0, (Number(totalTurns) || 0) - (Number(turn) || 0) + 1);
   const preEndgame = remaining > 5 && remaining <= 8;
@@ -3926,9 +3927,32 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   return choice || "";
 }
+  /** CPUの基本売買: 安値で全力買い・高値で全売り。妨害されても払える株数に抑える */
+  function ftCpuCoreOrder(nStart, price, cash, holdings, turn, totalTurns, self) {
+    const last = turn >= totalTurns;
+    if (holdings > 0 && (last || price >= 1500)) return { action: "sell", shares: holdings };
+    if (last || price > 600) return { action: "stay", shares: 0 };
+    const liq = cash + holdings * price;
+    let hit = price;
+    if (!isEarlyTurns(turn)) {
+      for (let h = 1; h <= 2; h++) hit = Math.max(hit, sopf(nStart + h));
+    }
+    const all = Math.floor(cash / price);
+    const safe = Math.min(all, Math.floor(liq / hit));
+    const coins = (self && self.cards && self.cards.stock) || 0;
+    // 防衛できるCOINがあり、安全枠が小さすぎるときは全力で買う
+    const shares = (safe < all * 0.3 && coins >= 10) ? all : safe;
+    return shares > 0 ? { action: "buy", shares: shares } : { action: "stay", shares: 0 };
+  }
   function aiDecideTrade(rnd, nStart, priceBefore, cash, holdings, refPrice, ctx) {
   ctx = ctx || {};
   const P = ftDP();
+  if (Math.random() >= (P.rescue === "loose" ? 0.7 : P.mistake)) {
+    const core = ftCpuCoreOrder(nStart, priceBefore, cash, holdings, ctx.turn || 1, ctx.totalTurns || 12, ctx.self);
+    // 終盤の様子見不可で買わされる場合は、安全な最小限にとどめる
+    if (core.action !== "stay" || !isForcedTurn(ctx.turn || 1, ctx.totalTurns || 12)) return core;
+    return holdings > 0 ? { action: "sell", shares: Math.ceil(holdings / 2) } : { action: "buy", shares: 1 };
+  }
   const maxBuyShares = priceBefore > 0 ? Math.floor(cash / priceBefore) : 0;
   const ratio = refPrice > 0 ? priceBefore / refPrice : 1;
   const totalAssets = cash + holdings * priceBefore;
