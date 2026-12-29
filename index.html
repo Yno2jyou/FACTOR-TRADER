@@ -1008,42 +1008,143 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     if (m) tone(m, { t: t, d: m < 400 ? 1.3 : 0.7, v: 0.04, a: 0.01, r: 0.9, pan: s16 % 2 ? 0.4 : -0.4, bus: mbus });
     if ((has("a") || hot) && s16 % 2 === 0) tone(ch[1][(s16 / 2) % 4] * 2, { t: t, d: 0.11, v: 0.028, r: 0.5, pan: Math.sin(i) * 0.5, bus: mbus });
   }
+  /* ===== BGM: プレイ中以外（タイトル・設定・ロビー・結果）。72小節 / 96BPM = 3分でループ ===== */
+  function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  function chd(b, ns) { return [hz(b), ns.map(hz)]; }
+  var Dm9 = chd(38, [53, 57, 60, 64]), G13 = chd(31, [53, 59, 62, 64]), Cm7 = chd(36, [52, 55, 59, 62]),
+      Am7 = chd(33, [52, 55, 60, 64]), Bbm = chd(34, [53, 57, 62, 65]), Fm7 = chd(29, [52, 57, 60, 64]),
+      Gm9 = chd(31, [53, 58, 62, 69]), A7s = chd(33, [55, 62, 64, 69]);
+  var QA = [Dm9, G13, Dm9, G13], QB = [Bbm, Cm7, Dm9, Am7], QC = [Gm9, A7s, Fm7, Bbm];
+  /* 旋律: 4小節内の16分位置 → MIDI音番号 */
+  var N1 = { 0: 69, 3: 72, 6: 74, 14: 76, 16: 74, 22: 71, 32: 69, 35: 72, 38: 74, 44: 77, 48: 76, 54: 74, 58: 71 };
+  var N2 = { 0: 77, 6: 76, 8: 74, 16: 79, 24: 76, 32: 81, 38: 77, 40: 76, 48: 72, 52: 74, 56: 76 };
+  var N3 = { 4: 74, 10: 70, 16: 73, 26: 76, 36: 72, 42: 69, 48: 74, 56: 77 };
+  var MENU = [
+    { prog: QA, m: null, play: "" },      /* 導入 */
+    { prog: QA, m: N1,   play: "be" },    /* 主題 */
+    { prog: QA, m: N1,   play: "bekh" },
+    { prog: QB, m: N2,   play: "bekh" },  /* 展開 */
+    { prog: QC, m: N3,   play: "a" },     /* 間奏 */
+    { prog: QA, m: N1,   play: "bekhr" },
+    { prog: QB, m: N2,   play: "bekhra" },/* 山場 */
+    { prog: QC, m: N3,   play: "bkha" },
+    { prog: QA, m: null, play: "be" }     /* 結び → 導入へ */
+  ];
+  var MENU_DUR = 60 / 96 / 4;
+  function menuBeat(at, i) {
+    var t = at - ac.currentTime, dur = MENU_DUR, s16 = i % 16, bar = Math.floor(i / 16) % 72;
+    var sec = MENU[Math.floor(bar / 8)], ch = sec.prog[bar % 4], has = function (x) { return sec.play.indexOf(x) >= 0; };
+    chords.push([at, ch]);
+    if (s16 === 0) pad(ch[1], { t: t, d: dur * 18, v: 0.09, a: dur * 5, from: 250, peak: 1300, r: 0.7, bus: mbus });
+    /* エレピ風の和音 */
+    if (has("e") && (s16 === 0 || s16 === 7 || s16 === 10)) ch[1].forEach(function (f, n) { tone(f * 2, { t: t + n * 0.008, d: s16 === 0 ? 0.7 : 0.3, v: 0.022, a: 0.006, r: 0.5, pan: (n - 1.5) * 0.25, bus: mbus }); });
+    if (has("b") && (s16 === 0 || s16 === 6 || s16 === 8 || s16 === 14)) tone(ch[0] * (s16 === 14 ? 3 : s16 === 6 ? 2 : 1), { t: t, d: dur * 2.6, v: 0.18, a: 0.012, w: "triangle", bus: mbus });
+    if (has("k") && (s16 === 0 || s16 === 10)) tone(100, { t: t, to: 44, d: 0.2, v: 0.22, bus: mbus });
+    if (has("h") && s16 % 2 === 0) noise({ t: t + (s16 % 4 === 2 ? dur * 0.25 : 0), type: "highpass", f: 8000, d: 0.03, v: s16 % 4 === 2 ? 0.032 : 0.014, a: 0.001, pan: s16 % 8 < 4 ? -0.3 : 0.3, bus: mbus });
+    if (has("r") && (s16 === 4 || s16 === 12)) noise({ t: t, f: 1900, q: 2.5, d: 0.05, v: 0.055, a: 0.001, r: 0.4, bus: mbus });
+    if (has("a") && s16 % 2 === 0) tone(ch[1][[0, 1, 2, 3, 2, 1, 2, 3][s16 / 2]] * 4, { t: t, d: 0.14, v: 0.016, r: 0.8, pan: Math.sin(i * 0.7) * 0.6, bus: mbus });
+    var m = sec.m && sec.m[(bar % 4) * 16 + s16];
+    if (m) {
+      tone(hz(m), { t: t, d: 0.8, v: 0.05, a: 0.012, r: 0.9, pan: -0.15, bus: mbus });
+      tone(hz(m), { t: t + dur * 3, d: 0.5, v: 0.016, a: 0.012, r: 0.9, pan: 0.45, bus: mbus }); /* こだま */
+    }
+  }
+
+  /* ===== オープニング専用の効果音: ゲーム内と同じ音色（打鍵・低い衝撃・暗い和音・長い残響）を厚く重ねる ===== */
+  var lbus = null;
+  function L(o) {
+    if (!lbus) {
+      lbus = ac.createGain(); lbus.gain.value = 1.1;
+      var lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 4800; lp.Q.value = 0.3;
+      lbus.connect(lp); lp.connect(bus); /* bus側の圧縮と高域カットを共有する */
+    }
+    o.bus = lbus; return o;
+  }
+  function knock(t, v, f, pan) {
+    noise(L({ t: t, f: 2400, q: 1.4, d: 0.02, v: 0.16 * v, a: 0.002, pan: pan }));
+    tone(f, L({ t: t, d: 0.13, v: 0.24 * v, pan: pan, r: 0.4 }));
+    tone(f * 3, L({ t: t, d: 0.25, v: 0.04 * v, pan: pan, r: 0.8 }));
+  }
+  function hit(t, v) {
+    tone(92, L({ t: t, to: 31, glide: 0.7, d: 1.3, v: 0.62 * v, a: 0.004, r: 0.15 }));
+    tone(184, L({ t: t, to: 55, d: 0.22, v: 0.2 * v, w: "triangle" }));
+    noise(L({ t: t, type: "lowpass", f: 1800, to: 90, d: 0.45, v: 0.26 * v, a: 0.002, r: 0.6 }));
+  }
+  function wind(t, a, b, d, v) {
+    noise(L({ t: t, f: a, to: b, d: d, v: v, a: d * 0.6, q: 0.7, r: 0.5, pan: -0.6 }));
+    noise(L({ t: t + 0.03, f: a * 1.3, to: b * 1.2, d: d, v: v * 0.7, a: d * 0.6, q: 1.1, r: 0.5, pan: 0.6 }));
+  }
+  var LAUNCH = {
+    launch_spin: function () { noise(L({ f: 300, to: 1400, q: 0.7, d: 1.85, v: 0.035, a: 1.5, r: 0.6 })); },
+    launch_slam: function () { /* 角の取れた低い「ドン」 */
+      tone(73.42, L({ to: 36.71, glide: 0.8, d: 1.8, v: 0.42, a: 0.035, r: 0.25 }));
+      noise(L({ type: "lowpass", f: 500, to: 80, d: 0.5, v: 0.08, a: 0.03, r: 0.6 }));
+      pad([73.42, 146.83, 220, 329.63], L({ d: 2.8, v: 0.16, a: 0.09, from: 250, peak: 1500 }));
+    }
+  };
+  for (var ln in LAUNCH) S[ln] = LAUNCH[ln];
+
   var chords = [];
   /* 予約済みの拍から、いま実際に鳴っている和音を取り出す */
   function syncChord() {
     while (chords.length > 1 && chords[1][0] <= ac.currentTime) chords.shift();
-    curChord = level && !mOff && chords.length ? chords[0][1] : null;
+    curChord = !mOff && chords.length ? chords[0][1] : null;
   }
   /* 演出音は次の16分音符の頭にそろえる（最大約0.16秒） */
   function gridDelay() {
     for (var i = 0; i < chords.length; i++) { var d = chords[i][0] - ac.currentTime; if (d >= 0 && d < 0.2) return d; }
     return 0;
   }
+  var mode = null;
   function tick() {
-    if (!level || mOff || !ac || ac.state !== "running") return;
+    if (!mode || mOff || !ac || ac.state !== "running") return;
+    if (mode === "menu" && window.__ftLaunching) return; /* オープニング中は効果音を主役にする */
     if (nextT < ac.currentTime) nextT = ac.currentTime + 0.05;
     /* 裏に回ったタブでも途切れないよう、少し先まで予約する */
     var ahead = document.hidden ? 1.3 : 0.25;
-    while (nextT < ac.currentTime + ahead) { beat(nextT, step++); nextT += 60 / (level === 2 ? 108 : 92) / 4; }
+    while (nextT < ac.currentTime + ahead) {
+      if (mode === "menu") { menuBeat(nextT, step++); nextT += MENU_DUR; }
+      else { beat(nextT, step++); nextT += 60 / (level === 2 ? 108 : 92) / 4; }
+    }
   }
   function fade(v, sec) {
     if (!mbus) return;
     mbus.gain.cancelScheduledValues(ac.currentTime);
     mbus.gain.setTargetAtTime(v, ac.currentTime, sec);
   }
+  function drop() { /* 今の曲を消して次の曲に備える */
+    if (mbus) { fade(0, 0.25); (function (old) { setTimeout(function () { old.disconnect(); }, 2000); })(mbus); mbus = null; }
+    step = 0; nextT = 0; chords = []; curChord = null;
+  }
   function sync() {
-    var on = level > 0 && !mOff;
-    if (on && init()) {
+    var want = mOff ? null : (level > 0 ? "play" : "menu");
+    if (want && init()) {
+      if (want !== mode) { drop(); mode = want; }
       if (!mbus) { mbus = ac.createGain(); mbus.gain.value = 0; mbus.connect(bus); }
       if (ac.state !== "running") ac.resume();
       fade(0.95, 0.8);
       if (!timer) timer = setInterval(tick, 60);
     } else {
-      if (ac) fade(0, 0.25);
+      if (ac) drop();
+      mode = null;
       if (timer) { clearInterval(timer); timer = null; }
-      step = 0; chords = []; curChord = null;
     }
   }
+  /* オープニングの「ドン」を BGM の1拍目にする（最初の1回だけ） */
+  window.ftBgmDrop = function () {
+    try {
+      if (!window.__ftLaunching) return;
+      window.__ftLaunching = false;
+      sync();
+      if (mode !== "menu" || !mbus) return;
+      chords = []; step = 8 * 16; /* 静かな導入を飛ばし、ベースと和音がある主題から */
+      nextT = ac.currentTime + 0.005;
+      mbus.gain.cancelScheduledValues(ac.currentTime);
+      mbus.gain.setValueAtTime(0.95, ac.currentTime);
+      nextT = Math.max(nextT, ac.currentTime);
+      tick();
+    } catch (e) {}
+  };
   window.ftBgm = function (lv) { try { level = lv; sync(); } catch (e) {} };
   window.__ftBgmTick = tick;
   function cue(name, f, t) { var old = S[name]; S[name] = function (o) { old(o); f.forEach(function (x, i) { tone(x, { t: (t || 0) + i * 0.11, d: 0.5, v: 0.07, r: 0.6 }); }); }; }
@@ -1116,6 +1217,9 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   cue("rank_up", [587.33, 880], 0.22); cue("rank_first", [587.33, 880, 1174.66]); cue("win", [587.33, 880, 1174.66], 0.5);
   cue("rank_down", [440, 293.66]); cue("lose", [440, 349.23, 293.66]); cue("unlock", [880, 1174.66], 0.28);
   window.__ftSfxNames = Object.keys(S);
+  /* オープニング用: 音を出せる状態かを調べる */
+  window.ftAudioReady = function () { try { return (off && mOff) || !init() || ac.state === "running"; } catch (e) { return true; } };
+  window.ftAudioResume = function () { try { return ac ? ac.resume() : Promise.resolve(); } catch (e) { return Promise.resolve(); } };
 })();
 </script>
 
@@ -1131,113 +1235,83 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     var skipAnim = !!(reduce || room);
 
     if (skipAnim) return;
-    runLaunch();
+    window.__ftLaunching = true;
+    if (!window.ftAudioReady || window.ftAudioReady()) runLaunch(); else gate();
     return;
 
-    function runLaunch() {
-    var body = document.body;
-    /* 毎回ちがう合成数: 3〜5個の素数の積(1000〜9999)。タイルがはみ出さないよう桁数合計は7まで */
-    var PR = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43];
-    function pickPrimes() {
-      for (var n = 0; n < 400; n++) {
-        var k = 3 + Math.floor(Math.random() * 3), a = [], prod = 1, dg = 0;
-        for (var q = 0; q < k; q++) {
-          var pr = PR[Math.floor(Math.random() * PR.length)];
-          a.push(pr); prod *= pr; dg += String(pr).length;
-        }
-        if (prod >= 1000 && prod <= 9999 && dg <= 7) { a.sort(function (x, y) { return x - y; }); return a; }
+    /* 自動再生が止められている場合は、1回タップしてもらってから音つきで始める */
+    function gate() {
+      var g = document.createElement("div");
+      g.setAttribute("role", "button");
+      g.tabIndex = 0;
+      g.textContent = "TAP TO START";
+      g.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#050506;color:#39ff9c;font:800 22px ui-monospace,Menlo,monospace;letter-spacing:.3em;cursor:pointer;text-shadow:0 0 16px #39ff9c";
+      document.body.appendChild(g);
+      var done = false;
+      function go(e) {
+        if (e) e.preventDefault();
+        if (done) return;
+        done = true;
+        window.removeEventListener("keydown", go);
+        var started = false;
+        function start() { if (started) return; started = true; g.remove(); runLaunch(); }
+        window.ftAudioResume().then(start, start);
+        setTimeout(start, 300);
       }
-      return [2, 3, 5, 7, 11];
-    }
-    var P = pickPrimes(), PROD = 1, SUM = 0;
-    for (var m = 0; m < P.length; m++) { PROD *= P[m]; SUM += P[m]; }
-    var COL = ["#39ff9c", "#33d1ff", "#ff2d6f", "#39ff9c", "#33d1ff"];
-    var SX = ["-48vw", "-30vw", "0vw", "32vw", "48vw"];
-    var SY = ["-30vh", "26vh", "-38vh", "30vh", "-22vh"];
-    var SR = ["-50deg", "40deg", "-20deg", "60deg", "-35deg"];
-    var row = "";
-    for (var i = 0; i < P.length; i++) {
-      if (i) row += '<span class="ftl-op"><b class="x">\u00d7</b><b class="p">+</b></span>';
-      row += '<span class="ftl-t" style="--i:' + i + ";--sx:" + SX[i] + ";--sy:" + SY[i] + ";--sr:" + SR[i] + ";color:" + COL[i] + '">' + P[i] + "</span>";
+      g.addEventListener("click", go);
+      window.addEventListener("keydown", go);
     }
 
-    var el = document.createElement("div");
-    el.className = "ftl";
-    el.setAttribute("aria-hidden", "true");
-    el.innerHTML =
-      '<div class="ftl-half ftl-top"></div><div class="ftl-half ftl-bot"></div>' +
-      '<div class="ftl-stage">' +
-        '<div class="ftl-glow"></div>' +
-        '<div class="ftl-layer ftl-a"><div class="ftl-cap">FACTORIZING</div><div class="ftl-num">0000</div></div>' +
-        '<div class="ftl-slash"></div>' +
-        '<div class="ftl-layer ftl-b"><div class="ftl-row">' + row + '</div>' +
-          '<div class="ftl-sum"><div class="ftl-sum-n">0</div></div></div>' +
-        '<div class="ftl-layer ftl-c"><div class="ftl-ttl"><span class="ftl-l1">FACTOR</span><span class="ftl-l2">TRADER</span></div><div class="ftl-sub">PRIME FACTOR TRADING</div></div>' +
-        '<div class="ftl-ring"></div><div class="ftl-ring r2"></div>' +
-        '<div class="ftl-flash"></div><div class="ftl-scan"></div>' +
-        '<div class="ftl-skip">TAP TO SKIP</div>' +
-      "</div>" +
-      '<div class="ftl-seam"></div>';
+    function runLaunch() {
+      var body = document.body, timers = [], opened = false;
+      var css = document.createElement("style");
+      css.textContent =
+        ".ftg{position:fixed;inset:0;z-index:2147483646;background:#000;cursor:pointer;transition:opacity .7s ease}" +
+        ".ftg.out{opacity:0;pointer-events:none}" +
+        ".ftg div{position:absolute;left:0;right:0;text-align:center;font:300 clamp(34px,11vw,68px)/1.2 system-ui,sans-serif;color:#f2f7f5;letter-spacing:.6em;padding-left:.6em;opacity:0;transition:opacity 1s ease-out,letter-spacing 1.1s cubic-bezier(.2,.8,.2,1),padding-left 1.1s cubic-bezier(.2,.8,.2,1)}" +
+        ".ftg .a{bottom:calc(50% + 10px)}.ftg .b{top:calc(50% + 10px)}" +
+        ".ftg.on div{opacity:1;letter-spacing:.24em;padding-left:.24em}" +
+        ".ftg i{position:absolute;top:50%;left:50%;transform:translateX(-50%);height:1px;width:0;background:#456;transition:width 1.6s cubic-bezier(.2,.7,.2,1)}" +
+        ".ftg.draw i{width:min(80vw,520px)}" +
+        ".ftg.on i{width:0;height:2px;background:#39ff9c;transition:width 1.1s cubic-bezier(.2,.8,.2,1)}";
+      var el = document.createElement("div");
+      el.className = "ftg";
+      el.setAttribute("aria-hidden", "true");
+      el.innerHTML = '<div class="a">FACTOR</div><i></i><div class="b">TRADER</div>';
+      body.appendChild(css);
+      body.classList.add("ft-booting");
+      body.appendChild(el);
 
-    body.classList.add("ft-booting");
-    body.appendChild(el);
+      function S(n) { try { window.ftSfx && window.ftSfx(n); } catch (e) {} }
+      function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+      function clear() { timers.forEach(clearTimeout); timers = []; }
+      function drop() { try { window.ftBgmDrop && window.ftBgmDrop(); } catch (e) {} }
+      function cleanup() {
+        clear();
+        window.__ftLaunching = false;
+        body.classList.remove("ft-booting");
+        body.classList.remove("ft-reveal");
+        el.remove(); css.remove();
+      }
+      function open() {
+        if (opened) return;
+        opened = true;
+        clear();
+        drop(); /* 途中でスキップした場合はここで開始 */
+        el.classList.add("out");
+        body.classList.remove("ft-booting");
+        body.classList.add("ft-reveal");
+        at(900, cleanup);
+      }
 
-    var numEl = el.querySelector(".ftl-num");
-    var sumEl = el.querySelector(".ftl-sum-n");
-    var timers = [];
-    var opened = false;
-    var iv = setInterval(function () { numEl.textContent = String(1000 + Math.floor(Math.random() * 9000)); }, 55);
-    try { window.ftSfx && window.ftSfx("launch_spin"); } catch (e) {}
-
-    function S(n, o) { try { window.ftSfx && window.ftSfx(n, o); } catch (e) {} }
-    function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
-    function add(c) { el.classList.add(c); }
-
-    function countUp() {
-      var t0 = performance.now();
-      (function step() {
-        var k = Math.min(1, (performance.now() - t0) / 450);
-        sumEl.textContent = Math.round(SUM * (1 - Math.pow(1 - k, 3)));
-        if (k < 1) requestAnimationFrame(step);
-      })();
-    }
-
-    function cleanup() {
-      clearInterval(iv);
-      for (var j = 0; j < timers.length; j++) clearTimeout(timers[j]);
-      body.classList.remove("ft-booting");
-      body.classList.remove("ft-reveal");
-      if (el.parentNode) el.parentNode.removeChild(el);
-    }
-
-    function open() {
-      if (opened) return;
-      opened = true;
-      S("launch_open");
-      clearInterval(iv);
-      for (var j = 0; j < timers.length; j++) clearTimeout(timers[j]);
-      timers = [];
-      add("is-open");
-      at(200, function () { body.classList.remove("ft-booting"); body.classList.add("ft-reveal"); });
-      at(1000, function () { if (el.parentNode) el.parentNode.removeChild(el); });
-      at(1600, cleanup);
-    }
-
-    at(750, function () { clearInterval(iv); numEl.textContent = String(PROD); add("is-lock"); S("launch_lock"); });
-    at(1000, function () {
-      add("is-crack"); S("launch_crack");
-      for (var q = 0; q < P.length; q++) (function (qi) { at(1000 + 120 + qi * 55, function () { S("factor_tile", { i: qi }); }); })(q);
-    });
-    at(1600, function () { add("is-sum"); countUp(); S("factor_count"); });
-    at(2150, function () { add("is-slam"); S("launch_slam"); });
-    at(3050, open);
-    setTimeout(cleanup, 7000); /* 保険 */
-
-    el.addEventListener("pointerdown", open);
-    window.addEventListener("keydown", open, { once: true });
+      at(300, function () { el.classList.add("draw"); S("launch_spin"); });
+      at(2150, function () { el.classList.add("on"); S("launch_slam"); drop(); });
+      at(3800, open);
+      el.addEventListener("pointerdown", open);
+      window.addEventListener("keydown", open, { once: true });
     }
   } catch (e) {
-    try { document.body.classList.remove("ft-booting"); } catch (e2) {}
+    try { window.__ftLaunching = false; document.body.classList.remove("ft-booting"); } catch (e2) {}
   }
 })();
 </script>
@@ -7421,7 +7495,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   function SetupScreen({ onStart, net }) {
-    const [count, setCount] = useState(4);
+    const [count, setCount] = useState(8);
     const [name, setName] = useState(() => getLoggedInAccountId() || "YOU");
     const [serious, setSerious] = useState(false);
     const [gameMode, setGameMode] = useState("death");
