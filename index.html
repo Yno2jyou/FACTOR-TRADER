@@ -790,7 +790,220 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
 <body>
 <div id="root"></div>
 
-<script>window.ftSfx = function () {}; /* 音声は削除済み */</script>
+<script id="ft-sfx-js">
+/* ===== 効果音: WebAudioで合成（外部ファイル不要） ===== */
+(function () {
+  var AC = window.AudioContext || window.webkitAudioContext;
+  var KEY = "ft_sfx_off", off = false, ac = null, bus, verb, noiseBuf, last = {};
+  try { off = localStorage.getItem(KEY) === "1"; } catch (e) {}
+  function init() {
+    if (ac || !AC) return ac;
+    ac = new AC();
+    var sr = ac.sampleRate;
+    var comp = ac.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 3.5; comp.attack.value = 0.006; comp.release.value = 0.22; comp.connect(ac.destination);
+    var air = ac.createBiquadFilter(); air.type = "lowpass"; air.frequency.value = 9500; air.Q.value = 0.4; air.connect(comp);
+    bus = ac.createGain(); bus.gain.value = 0.8; bus.connect(air);
+    /* 暗めで長いステレオ残響 */
+    var n = Math.floor(sr * 2.6), ir = ac.createBuffer(2, n, sr);
+    for (var c = 0; c < 2; c++) {
+      var d = ir.getChannelData(c), lp = 0;
+      for (var i = 0; i < n; i++) {
+        var k = i / n, a = 0.55 - 0.45 * k;
+        lp += a * ((Math.random() * 2 - 1) - lp);
+        d[i] = lp * Math.pow(1 - k, 2.6) * (i < sr * 0.012 ? i / (sr * 0.012) : 1);
+      }
+    }
+    var cv = ac.createConvolver(); cv.buffer = ir;
+    var hp = ac.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 220;
+    verb = ac.createGain(); verb.gain.value = 0.5; verb.connect(hp); hp.connect(cv); cv.connect(air);
+    noiseBuf = ac.createBuffer(1, sr * 2, sr);
+    var nd = noiseBuf.getChannelData(0); for (var j = 0; j < nd.length; j++) nd[j] = Math.random() * 2 - 1;
+    return ac;
+  }
+  function out(node, at, o, dur) {
+    var g = ac.createGain(), v = o.v || 0.15, atk = o.a || 0.003;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(v, at + atk);
+    g.gain.setTargetAtTime(0, at + atk, Math.max(0.004, (dur - atk) / 4.5));
+    node.connect(g);
+    var end = g;
+    if (o.pan && ac.createStereoPanner) { var p = ac.createStereoPanner(); p.pan.value = o.pan; g.connect(p); end = p; }
+    end.connect(bus);
+    if (o.r) { var sd = ac.createGain(); sd.gain.value = o.r; end.connect(sd); sd.connect(verb); }
+  }
+  function tone(f, o) {
+    var at = ac.currentTime + (o.t || 0), dur = o.d || 0.12, s = ac.createOscillator();
+    s.type = o.w || "sine"; s.frequency.setValueAtTime(f, at);
+    if (o.to) s.frequency.exponentialRampToValueAtTime(o.to, at + dur * (o.glide || 1));
+    out(s, at, o, dur); s.start(at); s.stop(at + dur * 1.6);
+  }
+  function noise(o) {
+    var at = ac.currentTime + (o.t || 0), dur = o.d || 0.2, s = ac.createBufferSource(), fl = ac.createBiquadFilter();
+    s.buffer = noiseBuf; s.loop = true; fl.type = o.type || "bandpass"; fl.Q.value = o.q || 0.8;
+    fl.frequency.setValueAtTime(o.f || 1500, at);
+    if (o.to) fl.frequency.exponentialRampToValueAtTime(o.to, at + dur);
+    s.connect(fl); out(fl, at, o, dur); s.start(at, Math.random()); s.stop(at + dur * 1.6);
+  }
+  /* 打鍵: 短い擦過音と低い胴鳴り（電子音の「ピッ」を使わない） */
+  function thock(o) {
+    o = o || {};
+    var t = o.t || 0, v = o.v || 1, f = o.f || 190;
+    noise({ t: t, f: o.hi || 2600, q: 1.4, d: 0.018, v: 0.22 * v, a: 0.001, pan: o.pan });
+    tone(f, { t: t, to: f * 0.55, d: 0.07, v: 0.24 * v, a: 0.001, pan: o.pan, r: o.r || 0.06 });
+  }
+  /* 硬質な鳴り: FM合成の金属音 */
+  function metal(f, o) {
+    o = o || {};
+    var at = ac.currentTime + (o.t || 0), dur = o.d || 1.1;
+    var car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain();
+    car.frequency.value = f; mod.frequency.value = f * (o.ratio || 1.414);
+    mg.gain.setValueAtTime(f * (o.idx || 1.1), at); mg.gain.setTargetAtTime(0, at, dur / 9);
+    mod.connect(mg); mg.connect(car.frequency);
+    out(car, at, { v: o.v || 0.06, a: 0.002, r: o.r == null ? 0.8 : o.r, pan: o.pan }, dur);
+    car.start(at); mod.start(at); car.stop(at + dur * 1.6); mod.stop(at + dur * 1.6);
+  }
+  /* 厚い和音: わずかにずらした鋸波をフィルタで開閉 */
+  function pad(fs, o) {
+    o = o || {};
+    var at = ac.currentTime + (o.t || 0), dur = o.d || 1.4;
+    var fl = ac.createBiquadFilter(); fl.type = "lowpass"; fl.Q.value = 0.9;
+    fl.frequency.setValueAtTime(o.from || 300, at);
+    fl.frequency.exponentialRampToValueAtTime(o.peak || 2200, at + (o.a || 0.12) + 0.05);
+    fl.frequency.exponentialRampToValueAtTime(260, at + dur);
+    fs.forEach(function (f) {
+      [-9, 0, 8].forEach(function (c) {
+        var s = ac.createOscillator(); s.type = "sawtooth"; s.frequency.value = f; s.detune.value = c;
+        s.connect(fl); s.start(at); s.stop(at + dur * 1.6);
+      });
+    });
+    out(fl, at, { v: (o.v || 0.11) / Math.sqrt(fs.length * 3), a: o.a || 0.12, r: o.r == null ? 0.7 : o.r }, dur);
+  }
+  /* 重低音の衝撃 */
+  function boom(t, v) {
+    v = v || 1;
+    tone(92, { t: t, to: 31, glide: 0.7, d: 1.0, v: 0.55 * v, a: 0.004, r: 0.12 });
+    tone(184, { t: t, to: 55, d: 0.18, v: 0.18 * v, w: "triangle" });
+    noise({ t: t, type: "lowpass", f: 1800, to: 90, d: 0.35, v: 0.22 * v, a: 0.002, r: 0.5 });
+  }
+  /* 左右に流れる風圧 */
+  function whoosh(t, a, b, d, v, side) {
+    side = side || 0.5;
+    noise({ t: t, f: a, to: b, d: d, v: (v || 0.13), a: d * 0.6, q: 0.7, r: 0.45, pan: -side });
+    noise({ t: t + 0.03, f: a * 1.3, to: b * 1.2, d: d, v: (v || 0.13) * 0.7, a: d * 0.6, q: 1.1, r: 0.45, pan: side });
+  }
+  /* 逆再生のような吸い込み */
+  function riser(t, d, v) { noise({ t: t, type: "highpass", f: 400, to: 6000, d: d, v: v || 0.07, a: d * 0.95, r: 0.3 }); }
+
+  var D2 = 73.42, A2 = 110, D3 = 146.83, F3 = 174.61, A3 = 220, C4 = 261.63, D4 = 293.66, E4 = 329.63, F4 = 349.23, A4 = 440;
+  var S = {
+    tap: function () { thock({ v: 0.7 }); },
+    hover: function () { noise({ f: 4200, q: 2, d: 0.02, v: 0.025, a: 0.001 }); },
+    select: function () { thock({ v: 0.85, f: 240 }); metal(1244, { d: 0.35, v: 0.018, r: 0.5 }); },
+    buy: function () { thock({ v: 1.1, f: 160 }); whoosh(0, 500, 2600, 0.22, 0.08); pad([D3, A3, E4], { d: 0.55, v: 0.1, a: 0.02, peak: 2600 }); },
+    sell: function () { thock({ v: 1.1, f: 150 }); whoosh(0, 2600, 450, 0.22, 0.08); pad([A2, D3, F3], { d: 0.55, v: 0.1, a: 0.02, from: 1800, peak: 1200 }); },
+    stay: function () { thock({ v: 0.8, f: 120, hi: 1200 }); tone(73, { d: 0.3, v: 0.14 }); },
+    step: function () { thock({ v: 0.5, f: 260, hi: 3600 }); },
+    slide: function (o) { var p = (o && o.p) || 0; noise({ f: 1400 + 2600 * p, q: 5, d: 0.022, v: 0.07, a: 0.001 }); },
+    key: function () { thock({ v: 0.45, f: 210 + Math.random() * 60, hi: 2000 + Math.random() * 900 }); },
+    confirm: function () { thock({ v: 1.2, f: 140 }); boom(0.01, 0.55); pad([D3, A3, D4, E4], { d: 1.3, v: 0.12, a: 0.03, peak: 3000 }); },
+    close: function () { thock({ v: 0.6, f: 130, hi: 1500 }); whoosh(0, 1800, 300, 0.2, 0.07); },
+    open: function () { whoosh(0, 300, 2400, 0.3, 0.09); thock({ t: 0.2, v: 0.5 }); },
+    denied: function () { thock({ v: 0.9, f: 90, hi: 600 }); thock({ t: 0.09, v: 0.7, f: 80, hi: 500 }); },
+    launch_spin: function () { riser(0, 0.75, 0.08); for (var i = 0; i < 9; i++) thock({ t: i * 0.08, v: 0.2 + i * 0.04, f: 180, pan: i % 2 ? 0.4 : -0.4 }); },
+    launch_lock: function () { thock({ v: 1.3, f: 110 }); boom(0, 0.6); metal(587, { d: 1.2, v: 0.04 }); },
+    launch_crack: function () { noise({ type: "highpass", f: 2200, d: 0.09, v: 0.28, a: 0.001, r: 0.7 }); boom(0, 0.6); },
+    launch_slam: function () { boom(0, 1.15); whoosh(0.02, 5000, 180, 0.8, 0.14, 0.8); pad([D2, A2, D3, A3], { d: 2.2, v: 0.2, a: 0.02, peak: 2400 }); },
+    launch_open: function () { riser(0, 0.5, 0.08); whoosh(0.2, 300, 4500, 0.7, 0.11, 0.8); metal(880, { t: 0.45, d: 1.4, v: 0.025 }); },
+    factor_n_in: function () { riser(0, 0.55, 0.06); tone(55, { to: 110, d: 0.6, v: 0.18, a: 0.3 }); },
+    factor_crack: function () { noise({ type: "highpass", f: 2600, d: 0.07, v: 0.26, a: 0.001, r: 0.8 }); boom(0, 0.65); },
+    factor_tile: function (o) { var i = (o && o.i) || 0, pan = ((i % 5) - 2) * 0.3; thock({ v: 0.6, f: 150 + (i % 6) * 18, pan: pan }); metal([587, 698, 880, 1047, 1175][i % 5], { d: 0.5, v: 0.022, pan: pan }); },
+    factor_count: function () { for (var i = 0; i < 8; i++) thock({ t: i * 0.062, v: 0.22 + i * 0.03, f: 170 + i * 12, hi: 3000 }); riser(0, 0.5, 0.05); },
+    factor_done: function () { boom(0, 0.6); pad([D3, A3, E4, A4], { d: 1.6, v: 0.13, a: 0.015, peak: 3600 }); metal(1175, { d: 1.5, v: 0.028 }); },
+    step_market: function () { riser(0, 0.3, 0.06); boom(0.28, 0.75); whoosh(0, 250, 2400, 0.55, 0.12); pad([D2, A2, E4], { t: 0.28, d: 1.6, v: 0.15, peak: 1800 }); },
+    step_order: function () { whoosh(0, 700, 3200, 0.3, 0.1); thock({ t: 0.26, v: 1.3, f: 130 }); boom(0.27, 0.4); pad([D3, A3], { t: 0.27, d: 0.8, v: 0.1, a: 0.02 }); },
+    step_coin: function () { whoosh(0, 3800, 350, 0.45, 0.12); boom(0.3, 0.6); pad([D3, D3 * 1.0595, A3], { t: 0.3, d: 1.3, v: 0.13, peak: 1500 }); metal(415, { t: 0.3, d: 1.4, ratio: 2.76, v: 0.03 }); },
+    step_elim: function () { [0, 0.42, 0.84].forEach(function (t, i) { boom(t, 0.8 + i * 0.2); }); riser(0.3, 0.9, 0.1); pad([D2, D2 * 1.0595, 104], { d: 2.4, v: 0.2, a: 0.5, peak: 1100 }); metal(233, { t: 0.84, d: 2, ratio: 2.76, idx: 2, v: 0.04 }); },
+    step_resolve: function () { whoosh(0, 2800, 300, 0.3, 0.12, 0.8); whoosh(0.14, 300, 2800, 0.3, 0.1, -0.8); boom(0.34, 0.7); pad([D3, A3, F4], { t: 0.34, d: 1.2, v: 0.11, a: 0.03 }); },
+    intent: function () { thock({ v: 0.55, f: 280, hi: 3200, pan: Math.random() - 0.5 }); },
+    rank_deal: function () { for (var i = 0; i < 6; i++) { noise({ t: i * 0.085, f: 1900, to: 900, d: 0.05, v: 0.11, pan: -0.5 + i * 0.2 }); thock({ t: i * 0.085 + 0.03, v: 0.3, pan: -0.5 + i * 0.2 }); } },
+    rank_swap: function () { whoosh(0, 400, 2200, 0.45, 0.13, 0.8); thock({ t: 0.42, v: 0.9, f: 140 }); },
+    rank_up: function () { riser(0, 0.25, 0.06); thock({ t: 0.22, v: 1 }); pad([D3, A3, E4, A4], { t: 0.22, d: 1.1, v: 0.12, a: 0.03, from: 500, peak: 4000 }); },
+    rank_down: function () { boom(0, 0.45); pad([A2, C4, D3 * 1.0595], { d: 1.1, v: 0.11, a: 0.02, from: 1600, peak: 900 }); },
+    rank_same: function () { thock({ v: 0.8 }); tone(A2, { d: 0.4, v: 0.12 }); },
+    rank_first: function () { boom(0, 0.6); pad([D3, A3, D4, F4 * 1.0595, A4], { d: 2, v: 0.15, a: 0.05, peak: 4200 }); metal(1175, { t: 0.05, d: 1.8, v: 0.025, pan: -0.3 }); metal(1760, { t: 0.14, d: 1.8, v: 0.018, pan: 0.3 }); },
+    bankrupt: function () { boom(0, 0.8); tone(146, { to: 36, d: 1.1, v: 0.16, w: "triangle", r: 0.4 }); },
+    bankrupt_me: function () { noise({ type: "highpass", f: 1800, d: 0.12, v: 0.2, r: 0.9 }); boom(0, 1.2); pad([D2, D2 * 1.0595, F3], { d: 2.8, v: 0.19, a: 0.02, from: 2000, peak: 1400 }); },
+    win: function () { riser(0, 0.5, 0.09); boom(0.48, 1); pad([D2, D3, A3], { t: 0.48, d: 3, v: 0.19, a: 0.06, peak: 3000 }); pad([D4, F4 * 1.0595, A4, E4 * 2], { t: 0.6, d: 2.8, v: 0.11, a: 0.35, peak: 4500 }); metal(1175, { t: 0.6, d: 2.4, v: 0.022 }); },
+    lose: function () { boom(0, 0.7); pad([D2, A2, D3, F3], { d: 3, v: 0.2, a: 0.25, from: 1400, peak: 900 }); },
+    result_mid: function () { thock({ v: 1 }); pad([D3, A3, C4, E4], { d: 1.8, v: 0.12, a: 0.15, peak: 1800 }); },
+    unlock: function () { riser(0, 0.3, 0.06); thock({ t: 0.28, v: 1 }); [880, 1319, 1760].forEach(function (f, i) { metal(f, { t: 0.28 + i * 0.07, d: 1.5, v: 0.03, ratio: 2, idx: 0.6, pan: (i - 1) * 0.4 }); }); }
+  };
+  window.ftSfx = function (name, opt) {
+    try {
+      if (off || !S[name] || !init() || ac.state !== "running") return;
+      var now = performance.now();
+      if (name !== "factor_tile" && now - (last[name] || 0) < 45) return;
+      last[name] = now;
+      S[name](opt);
+    } catch (e) {}
+  };
+
+  /* ブラウザは最初の操作まで音を出せないため、そこで有効化する */
+  function unlock() { try { if (!off && init() && ac.state !== "running") ac.resume(); } catch (e) {} }
+  ["pointerdown", "keydown", "touchend"].forEach(function (ev) { window.addEventListener(ev, unlock, true); });
+
+  function kind(b) {
+    var t = (b.textContent || "").replace(/\s+/g, "");
+    if (/閉じる|戻る|キャンセル|退出|^[×✕]$/.test(t) || /close|閉じる/i.test(b.getAttribute("aria-label") || "")) return "close";
+    if (/ENTERTHEARENA|START|スタート|開始|確定|決定|実行|次のTERN|結果を見る|もう一度/i.test(t)) return "confirm";
+    if (/様子見/.test(t)) return "stay";
+    if (/買い|^BUY/i.test(t)) return "buy";
+    if (/売り|^SELL/i.test(t)) return "sell";
+    if (/^[+\-−＋－]\d*$|^\d+%$|^(MAX|MIN|ALL|全部|半分)$/i.test(t)) return "step";
+    if (/RULES|TUTORIAL|ルール|チュートリアル|称号|アカウント/.test(t)) return "open";
+    if (/PEOPLE|IQ~|COIN\d|人|DEATH|CASUAL|HARD|NORMAL|NIGHTMARE|LOCAL|ONLINE|操作|妨害|防衛|反射|AVANT|COIN/i.test(t)) return "select";
+    return "tap";
+  }
+  var SEL = "button, a[href], [role=button], input[type=checkbox], input[type=radio], select, summary, label";
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest && e.target.closest(SEL);
+    if (!b || b.id === "ft-sfx-toggle") return;
+    unlock();
+    var k = b.disabled ? "denied" : kind(b);
+    if (ac && ac.state !== "running") ac.resume().then(function () { window.ftSfx(k); }); else window.ftSfx(k);
+  }, true);
+  /* 押せないボタンは click が発生しないので pointerdown で拾う */
+  document.addEventListener("pointerdown", function (e) {
+    var b = e.target && e.target.closest && e.target.closest("button:disabled");
+    if (b) window.ftSfx("denied");
+  }, true);
+  var hovered = null;
+  document.addEventListener("pointerover", function (e) {
+    if (e.pointerType !== "mouse") return;
+    var b = e.target && e.target.closest && e.target.closest("button:not(:disabled)");
+    if (b && b !== hovered) window.ftSfx("hover");
+    hovered = b;
+  }, true);
+  document.addEventListener("input", function (e) {
+    var t = e.target; if (!t || !t.tagName) return;
+    if (t.type === "range") window.ftSfx("slide", { p: (t.value - (t.min || 0)) / ((t.max || 100) - (t.min || 0) || 1) });
+    else if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") window.ftSfx("key");
+  }, true);
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var b = document.createElement("button");
+    b.id = "ft-sfx-toggle"; b.type = "button";
+    b.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:10000;padding:5px 9px;border-radius:8px;border:1px solid #333;background:rgba(0,0,0,.75);font:bold 10px ui-monospace,monospace;letter-spacing:.15em;cursor:pointer";
+    function paint() { b.textContent = off ? "SOUND OFF" : "SOUND ON"; b.style.color = off ? "#666" : "#39ff9c"; }
+    b.addEventListener("click", function () {
+      off = !off; try { localStorage.setItem(KEY, off ? "1" : "0"); } catch (e) {}
+      paint(); if (!off) { unlock(); setTimeout(function () { window.ftSfx("select"); }, 60); }
+    });
+    paint(); document.body.appendChild(b);
+  });
+  window.__ftSfxNames = Object.keys(S);
+})();
+</script>
 
 <script id="ft-launch-js">
 /* 起動オープニング演出: ページ読込ごとに1回。タップ/キーでスキップ可。招待リンク(?room=)・視差軽減設定では出さない */
@@ -3288,7 +3501,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       });
       ai++;
     }
-    return list;
+    return ftDealStyles(list);
   }
   function fmt(n) {
     return Math.round(Number(n) || 0).toLocaleString("en-US");
@@ -3927,28 +4140,67 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   return choice || "";
 }
+  /** CPUの癖。buy/sell=売買する株価、size=一度に使う割合、guard=妨害を何発まで想定するか、
+   *  op=操作の好み、atk=妨害の好み、def=防衛の好み、wild=判断のぶれ */
+  const FT_STYLES = [
+    { key: "sniper",   buy: 450,  sell: 1100,  size: 1.0,  sellPart: 1.0, guard: 2, op: 1.4, atk: 0.8, def: 0.0,  wild: 0 },
+    { key: "greedy",   buy: 650,  sell: 2600,  size: 1.0,  sellPart: 1.0, guard: 2, op: 1.0, atk: 0.9, def: 0.0,  wild: 0 },
+    { key: "trader",   buy: 900,  sell: 1000,  size: 1.0,  sellPart: 1.0, guard: 2, op: 1.0, atk: 1.0, def: 0.0,  wild: 0 },
+    { key: "guardian", buy: 600,  sell: 1400,  size: 0.9,  sellPart: 1.0, guard: 3, op: 0.9, atk: 0.8, def: 0.2,  wild: 0 },
+    { key: "gambler",  buy: 850,  sell: 2000,  size: 1.0,  sellPart: 1.0, guard: 1, op: 1.2, atk: 1.2, def: 0.0,  wild: 0.2 },
+    { key: "hunter",   buy: 550,  sell: 1500,  size: 1.0,  sellPart: 1.0, guard: 2, op: 0.7, atk: 2.0, def: 0.0,  wild: 0 },
+    { key: "splitter", buy: 700,  sell: 1300,  size: 0.85, sellPart: 0.7, guard: 2, op: 1.0, atk: 1.0, def: 0.05, wild: 0 },
+    { key: "chaser",   buy: 600,  sell: 1500,  size: 0.95, sellPart: 1.0, guard: 2, op: 1.1, atk: 1.0, def: 0.05, wild: 0, chase: true },
+    { key: "whim",     buy: 650,  sell: 1600,  size: 1.0,  sellPart: 0.9, guard: 2, op: 1.0, atk: 1.0, def: 0.05, wild: 0.8 }
+  ];
+  function ftStyleOf(p) {
+    const i = p && p.style != null ? p.style : Number(p && p.id) || 0;
+    return FT_STYLES[Math.abs(i) % FT_STYLES.length];
+  }
+  /** ゲームごとに癖の割り当てをシャッフル */
+  function ftDealStyles(list) {
+    const d = FT_STYLES.map(function (_, i) { return i; });
+    for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = d[i]; d[i] = d[j]; d[j] = t; }
+    let k = 0;
+    list.forEach(function (p) { if (p.isAI) p.style = d[k++ % d.length]; });
+    return list;
+  }
   /** CPUの基本売買: 安値で全力買い・高値で全売り。妨害されても払える株数に抑える */
-  function ftCpuCoreOrder(nStart, price, cash, holdings, turn, totalTurns, self) {
+  function ftCpuCoreOrder(nStart, price, cash, holdings, turn, totalTurns, self, players) {
+    const st = ftStyleOf(self);
     const last = turn >= totalTurns;
-    if (holdings > 0 && (last || price >= 1500)) return { action: "sell", shares: holdings };
-    if (last || price > 600) return { action: "stay", shares: 0 };
+    const jitter = st.wild ? Math.pow(2, (Math.random() - 0.5) * 2 * st.wild) : 1;
+    let buyAt = st.buy * jitter, sellAt = Math.max(st.sell * jitter, st.buy * jitter);
+    let size = st.size, guard = st.guard;
+    // 追い上げ型: 下位にいる間は大胆に、首位では慎重に
+    if (st.chase && players && self) {
+      const rank = rankByTotalValue(players, price).rankMap[self.id] || 1;
+      if (rank > Math.ceil(players.length / 2)) { buyAt *= 1.5; sellAt *= 1.4; size = 1; }
+      else if (rank === 1) { buyAt *= 0.8; sellAt *= 0.8; size = 0.85; }
+    }
+    // 1対1は癖の差がそのまま勝敗になるため、標準の線引きに寄せて強さを保つ
+    if (players && players.length === 2) { buyAt = (buyAt + 600 * 6) / 7; sellAt = (sellAt + 1500 * 6) / 7; size = 1; guard = 2; }
+    if (holdings > 0 && (last || price >= sellAt)) {
+      return { action: "sell", shares: last ? holdings : Math.max(1, Math.ceil(holdings * st.sellPart)) };
+    }
+    if (last || price > buyAt) return { action: "stay", shares: 0 };
     const liq = cash + holdings * price;
     let hit = price;
     if (!isEarlyTurns(turn)) {
-      for (let h = 1; h <= 2; h++) hit = Math.max(hit, sopf(nStart + h));
+      for (let h = 1; h <= guard; h++) hit = Math.max(hit, sopf(nStart + h));
     }
     const all = Math.floor(cash / price);
     const safe = Math.min(all, Math.floor(liq / hit));
     const coins = (self && self.cards && self.cards.stock) || 0;
-    // 防衛できるCOINがあり、安全枠が小さすぎるときは全力で買う
-    const shares = (safe < all * 0.3 && coins >= 10) ? all : safe;
+    const want = Math.floor(all * size);
+    const shares = (safe < want * 0.3 && coins >= 10) ? want : Math.min(want, safe);
     return shares > 0 ? { action: "buy", shares: shares } : { action: "stay", shares: 0 };
   }
   function aiDecideTrade(rnd, nStart, priceBefore, cash, holdings, refPrice, ctx) {
   ctx = ctx || {};
   const P = ftDP();
   if (Math.random() >= (P.rescue === "loose" ? 0.7 : P.mistake)) {
-    const core = ftCpuCoreOrder(nStart, priceBefore, cash, holdings, ctx.turn || 1, ctx.totalTurns || 12, ctx.self);
+    const core = ftCpuCoreOrder(nStart, priceBefore, cash, holdings, ctx.turn || 1, ctx.totalTurns || 12, ctx.self, ctx.players);
     // 終盤の様子見不可で買わされる場合は、安全な最小限にとどめる
     if (core.action !== "stay" || !isForcedTurn(ctx.turn || 1, ctx.totalTurns || 12)) return core;
     return holdings > 0 ? { action: "sell", shares: Math.ceil(holdings / 2) } : { action: "buy", shares: 1 };
@@ -4828,6 +5080,15 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     hack.avantSab = !!(Number(c.avantSab) || c.avantSab);
     hack.avantPrice = Math.max(1, Math.min(99999, Math.floor(Number(c.avantPrice) || 1000)));
     hack.coinRescue = coinRescue || "";
+    const st = ftStyleOf(player);
+    if (!hack.avant && !hack.avantSab && (players || []).length > 2) {
+      hack.quick = Math.round(hack.quick * st.op);
+      if (hack.heavy && Math.random() > st.atk) hack.heavy = 0;
+      else if (!hack.heavy && st.atk > 1 && stock >= 15 && Math.random() < (st.atk - 1) * 0.35) hack.heavy = 1;
+      if (!hack.defense && !hack.reflect && stock >= 15 && Math.random() < st.def) {
+        if (Math.random() < 0.7) hack.defense = true; else hack.reflect = true;
+      }
+    }
     if (isEarlyTurns(turn)) {
       hack.heavy = 0;
       hack.defense = false;
@@ -5564,7 +5825,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     useEffect(() => {
       if (!FT_STEP_META[phase]) { setShow(null); return; }
       setShow({ k: phase + "-" + turn + "-" + Date.now(), phase: phase, turn: turn });
-      ftSfx("step_" + phase);
+      ftSfx(phase === "coin" && FT_DEATH && !window.__ftTut && turn > 0 && turn % 5 === 0 ? "step_elim" : "step_" + phase);
       const t = setTimeout(() => setShow(null), 1750 / (window.__ftSpeed || 1));
       return () => clearTimeout(t);
     }, [phase, turn]);
