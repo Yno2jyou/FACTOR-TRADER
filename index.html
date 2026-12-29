@@ -794,6 +794,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
 /* ===== 効果音: WebAudioで合成（外部ファイル不要） ===== */
 (function () {
   var AC = window.AudioContext || window.webkitAudioContext;
+  var sbus;
   var KEY = "ft_sfx_off", off = false, ac = null, bus, verb, noiseBuf, last = {};
   try { off = localStorage.getItem(KEY) === "1"; } catch (e) {}
   function init() {
@@ -803,6 +804,8 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     var comp = ac.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 3.5; comp.attack.value = 0.006; comp.release.value = 0.22; comp.connect(ac.destination);
     var air = ac.createBiquadFilter(); air.type = "lowpass"; air.frequency.value = 9500; air.Q.value = 0.4; air.connect(comp);
     bus = ac.createGain(); bus.gain.value = 0.8; bus.connect(air);
+    sbus = ac.createGain(); sbus.gain.value = 0.42; /* 効果音は脇役 */
+    var soft = ac.createBiquadFilter(); soft.type = "lowpass"; soft.frequency.value = 3200; soft.Q.value = 0.3; sbus.connect(soft); soft.connect(bus);
     /* 暗めで長いステレオ残響 */
     var n = Math.floor(sr * 2.6), ir = ac.createBuffer(2, n, sr);
     for (var c = 0; c < 2; c++) {
@@ -828,16 +831,35 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     node.connect(g);
     var end = g;
     if (o.pan && ac.createStereoPanner) { var p = ac.createStereoPanner(); p.pan.value = o.pan; g.connect(p); end = p; }
-    end.connect(bus);
-    if (o.r) { var sd = ac.createGain(); sd.gain.value = o.r; end.connect(sd); sd.connect(verb); }
+    end.connect(o.bus || sbus);
+    if (o.r) { var sd = ac.createGain(); sd.gain.value = o.bus ? o.r : Math.max(o.r, 0.5) * 0.3; end.connect(sd); sd.connect(verb); }
+  }
+  var curChord = null;
+  /* 効果音の音程を、BGMで今鳴っている和音の構成音へ寄せる */
+  function snap(f) {
+    var ch = curChord || [36.71, [146.83, 174.61, 220, 329.63]], best = f, gap = 9;
+    [ch[0]].concat(ch[1]).forEach(function (n) {
+      var c = n * Math.pow(2, Math.round(Math.log(f / n) / Math.LN2)), g = Math.abs(Math.log(c / f));
+      if (g < gap) { gap = g; best = c; }
+    });
+    return best;
   }
   function tone(f, o) {
+    if (!o.bus) {
+      var f0 = f; f = snap(f);
+      var to = o.to ? snap(o.to) : 0, c = {}; for (var k in o) c[k] = o[k];
+      if (to) c.to = to;
+      if (c.w === "sawtooth") c.w = "triangle";
+      c.a = Math.max(c.a || 0.003, 0.006);
+      o = c;
+    }
     var at = ac.currentTime + (o.t || 0), dur = o.d || 0.12, s = ac.createOscillator();
     s.type = o.w || "sine"; s.frequency.setValueAtTime(f, at);
     if (o.to) s.frequency.exponentialRampToValueAtTime(o.to, at + dur * (o.glide || 1));
     out(s, at, o, dur); s.start(at); s.stop(at + dur * 1.6);
   }
   function noise(o) {
+    if (!o.bus) { var c = {}; for (var k in o) c[k] = o[k]; c.v = (o.v || 0.15) * 0.45; c.a = Math.max(o.a || 0.003, 0.006); o = c; }
     var at = ac.currentTime + (o.t || 0), dur = o.d || 0.2, s = ac.createBufferSource(), fl = ac.createBiquadFilter();
     s.buffer = noiseBuf; s.loop = true; fl.type = o.type || "bandpass"; fl.Q.value = o.q || 0.8;
     fl.frequency.setValueAtTime(o.f || 1500, at);
@@ -849,11 +871,12 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     o = o || {};
     var t = o.t || 0, v = o.v || 1, f = o.f || 190;
     noise({ t: t, f: o.hi || 2600, q: 1.4, d: 0.018, v: 0.22 * v, a: 0.001, pan: o.pan });
-    tone(f, { t: t, to: f * 0.55, d: 0.07, v: 0.24 * v, a: 0.001, pan: o.pan, r: o.r || 0.06 });
+    tone(f, { t: t, d: 0.11, v: 0.2 * v, pan: o.pan, r: o.r || 0.3 });
+    tone(f * 3, { t: t, d: 0.22, v: 0.045 * v, pan: o.pan, r: 0.7 });
   }
   /* 硬質な鳴り: FM合成の金属音 */
   function metal(f, o) {
-    o = o || {};
+    return; /* 不協和な金属音はBGMと干渉するため鳴らさない */
     var at = ac.currentTime + (o.t || 0), dur = o.d || 1.1;
     var car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain();
     car.frequency.value = f; mod.frequency.value = f * (o.ratio || 1.414);
@@ -865,6 +888,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   /* 厚い和音: わずかにずらした鋸波をフィルタで開閉 */
   function pad(fs, o) {
     o = o || {};
+    if (!o.bus) return; /* 和音はBGM専用。効果音で鳴らすとBGMと濁る */
     var at = ac.currentTime + (o.t || 0), dur = o.d || 1.4;
     var fl = ac.createBiquadFilter(); fl.type = "lowpass"; fl.Q.value = 0.9;
     fl.frequency.setValueAtTime(o.from || 300, at);
@@ -876,7 +900,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
         s.connect(fl); s.start(at); s.stop(at + dur * 1.6);
       });
     });
-    out(fl, at, { v: (o.v || 0.11) / Math.sqrt(fs.length * 3), a: o.a || 0.12, r: o.r == null ? 0.7 : o.r }, dur);
+    out(fl, at, { bus: o.bus, v: (o.v || 0.11) / Math.sqrt(fs.length * 3), a: o.a || 0.12, r: o.r == null ? 0.7 : o.r }, dur);
   }
   /* 重低音の衝撃 */
   function boom(t, v) {
@@ -938,18 +962,105 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     result_mid: function () { thock({ v: 1 }); pad([D3, A3, C4, E4], { d: 1.8, v: 0.12, a: 0.15, peak: 1800 }); },
     unlock: function () { riser(0, 0.3, 0.06); thock({ t: 0.28, v: 1 }); [880, 1319, 1760].forEach(function (f, i) { metal(f, { t: 0.28 + i * 0.07, d: 1.5, v: 0.03, ratio: 2, idx: 0.6, pan: (i - 1) * 0.4 }); }); }
   };
+  /* ===== BGM: プレイ中のみ。level 1=通常 / 2=ラスト5TERN ===== */
+  var MKEY = "ft_bgm_off", mOff = false, mbus = null, level = 0, timer = null, nextT = 0, step = 0;
+  try { mOff = localStorage.getItem(MKEY) === "1"; } catch (e) {}
+  /* 約5分（116小節 / 92BPM）の構成を繰り返す。和音は1小節ごと: [ベース, [和音]] */
+  var Dm = [36.71, [146.83, 174.61, 220, 329.63]], Bb = [58.27, [116.54, 174.61, 220, 293.66]],
+      Gm = [49.00, [98, 174.61, 233.08, 220]], A7 = [55.00, [110, 146.83, 196, 329.63]],
+      F = [43.65, [130.81, 174.61, 220, 329.63]], C = [65.41, [130.81, 164.81, 196, 293.66]],
+      Eb = [38.89, [155.56, 196, 233.08, 293.66]], Em = [41.20, [146.83, 196, 246.94, 329.63]];
+  var P1 = [Dm, Bb, Gm, A7], P2 = [Bb, C, Dm, Dm], P3 = [Gm, A7, F, Bb], P4 = [Eb, Bb, Gm, A7], P5 = [Dm, Em, F, A7];
+  /* 旋律: 4小節(64ステップ)内の位置 → 音程 */
+  var M1 = { 3: 587.33, 10: 440, 19: 698.46, 30: 659.25, 35: 523.25, 46: 587.33, 51: 440, 60: 554.37 };
+  var M2 = { 0: 440, 6: 523.25, 8: 587.33, 16: 659.25, 24: 587.33, 32: 698.46, 38: 659.25, 40: 587.33, 48: 440 };
+  var M3 = { 4: 880, 12: 783.99, 14: 698.46, 22: 659.25, 28: 587.33, 36: 698.46, 44: 880, 46: 932.33, 52: 880, 58: 659.25 };
+  var M4 = { 0: 293.66, 12: 349.23, 20: 329.63, 32: 440, 44: 392, 52: 349.23 };
+  /* k=キック b=ベース h=刻み c=クラップ a=分散和音 */
+  var SONG = [
+    { bars: 8,  prog: P1, m: null, play: "" },      /* 導入 */
+    { bars: 16, prog: P1, m: M1,   play: "bk" },    /* 主題 */
+    { bars: 16, prog: P2, m: M2,   play: "bkh" },
+    { bars: 16, prog: P1, m: M1,   play: "bkhc" },
+    { bars: 8,  prog: P4, m: M4,   play: "a" },     /* 静かな間奏 */
+    { bars: 16, prog: P3, m: M3,   play: "bkhc" },  /* 山場 */
+    { bars: 12, prog: P5, m: M2,   play: "bkha" },
+    { bars: 16, prog: P2, m: M3,   play: "bkhca" },
+    { bars: 8,  prog: P1, m: M4,   play: "b" }      /* 結び → 導入へ */
+  ];
+  var TOTAL = SONG.reduce(function (n, x) { return n + x.bars; }, 0);
+  function locate(bar) {
+    for (var i = 0; i < SONG.length; i++) { if (bar < SONG[i].bars) return { sec: SONG[i], bar: bar }; bar -= SONG[i].bars; }
+  }
+  function beat(at, i) {
+    var t = at - ac.currentTime, hot = level === 2;
+    var s16 = i % 16, here = locate(Math.floor(i / 16) % TOTAL), sec = here.sec, ch = sec.prog[here.bar % 4];
+    chords.push([at, ch]);
+    var dur = 60 / (hot ? 108 : 92) / 4, has = function (x) { return sec.play.indexOf(x) >= 0; };
+    var fill = here.bar === sec.bars - 1; /* 区切り前の小節 */
+    if (s16 === 0) pad(ch[1], { t: t, d: dur * 19, v: 0.11, a: dur * 5, from: 220, peak: hot ? 1900 : (has("h") ? 1400 : 950), r: 0.6, bus: mbus });
+    if ((has("k") || hot) && (s16 === 0 || s16 === 8 || (hot && (s16 === 4 || s16 === 12)))) tone(105, { t: t, to: 42, d: 0.22, v: 0.3, bus: mbus });
+    if ((has("b") || hot) && (s16 === 0 || s16 === 3 || s16 === 8 || s16 === 11 || (hot && s16 % 2 === 0))) tone(ch[0] * (s16 === 11 ? 2 : 1), { t: t, d: dur * 2.4, v: 0.2, a: 0.012, w: "triangle", bus: mbus });
+    if ((has("h") && s16 % 4 === 2) || (hot && s16 % 2 === 1)) noise({ t: t, type: "highpass", f: 7500, d: 0.035, v: s16 % 4 === 2 ? 0.045 : 0.022, a: 0.001, pan: s16 % 8 < 4 ? -0.35 : 0.35, bus: mbus });
+    if (has("c") && s16 === 12) noise({ t: t, f: 1700, q: 1.2, d: 0.09, v: 0.05, a: 0.001, r: 0.5, bus: mbus });
+    if (fill && s16 === 0) noise({ t: t, type: "highpass", f: 500, to: 5000, d: dur * 15, v: 0.03, a: dur * 14, r: 0.5, bus: mbus });
+    var m = sec.m && sec.m[(here.bar % 4) * 16 + s16];
+    if (m) tone(m, { t: t, d: m < 400 ? 1.3 : 0.7, v: 0.04, a: 0.01, r: 0.9, pan: s16 % 2 ? 0.4 : -0.4, bus: mbus });
+    if ((has("a") || hot) && s16 % 2 === 0) tone(ch[1][(s16 / 2) % 4] * 2, { t: t, d: 0.11, v: 0.028, r: 0.5, pan: Math.sin(i) * 0.5, bus: mbus });
+  }
+  var chords = [];
+  /* 予約済みの拍から、いま実際に鳴っている和音を取り出す */
+  function syncChord() {
+    while (chords.length > 1 && chords[1][0] <= ac.currentTime) chords.shift();
+    curChord = level && !mOff && chords.length ? chords[0][1] : null;
+  }
+  /* 演出音は次の16分音符の頭にそろえる（最大約0.16秒） */
+  function gridDelay() {
+    for (var i = 0; i < chords.length; i++) { var d = chords[i][0] - ac.currentTime; if (d >= 0 && d < 0.2) return d; }
+    return 0;
+  }
+  function tick() {
+    if (!level || mOff || !ac || ac.state !== "running") return;
+    if (nextT < ac.currentTime) nextT = ac.currentTime + 0.05;
+    /* 裏に回ったタブでも途切れないよう、少し先まで予約する */
+    var ahead = document.hidden ? 1.3 : 0.25;
+    while (nextT < ac.currentTime + ahead) { beat(nextT, step++); nextT += 60 / (level === 2 ? 108 : 92) / 4; }
+  }
+  function fade(v, sec) {
+    if (!mbus) return;
+    mbus.gain.cancelScheduledValues(ac.currentTime);
+    mbus.gain.setTargetAtTime(v, ac.currentTime, sec);
+  }
+  function sync() {
+    var on = level > 0 && !mOff;
+    if (on && init()) {
+      if (!mbus) { mbus = ac.createGain(); mbus.gain.value = 0; mbus.connect(bus); }
+      if (ac.state !== "running") ac.resume();
+      fade(0.95, 0.8);
+      if (!timer) timer = setInterval(tick, 60);
+    } else {
+      if (ac) fade(0, 0.25);
+      if (timer) { clearInterval(timer); timer = null; }
+      step = 0; chords = []; curChord = null;
+    }
+  }
+  window.ftBgm = function (lv) { try { level = lv; sync(); } catch (e) {} };
+  window.__ftBgmTick = tick;
+  function cue(name, f, t) { var old = S[name]; S[name] = function (o) { old(o); f.forEach(function (x, i) { tone(x, { t: (t || 0) + i * 0.11, d: 0.5, v: 0.07, r: 0.6 }); }); }; }
   window.ftSfx = function (name, opt) {
     try {
       if (off || !S[name] || !init() || ac.state !== "running") return;
       var now = performance.now();
       if (name !== "factor_tile" && now - (last[name] || 0) < 45) return;
       last[name] = now;
-      S[name](opt);
+      syncChord();
+      var wait = level && !mOff && /^(step_|rank_(swap|first|deal)|win|lose|result_mid|unlock|confirm)/.test(name) ? gridDelay() : 0;
+      if (wait > 0.01) setTimeout(function () { syncChord(); S[name](opt); }, wait * 1000); else S[name](opt);
     } catch (e) {}
   };
 
   /* ブラウザは最初の操作まで音を出せないため、そこで有効化する */
-  function unlock() { try { if (!off && init() && ac.state !== "running") ac.resume(); } catch (e) {} }
+  function unlock() { try { if ((!off || !mOff) && init() && ac.state !== "running") ac.resume(); } catch (e) {} }
   ["pointerdown", "keydown", "touchend"].forEach(function (ev) { window.addEventListener(ev, unlock, true); });
 
   function kind(b) {
@@ -967,7 +1078,7 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
   var SEL = "button, a[href], [role=button], input[type=checkbox], input[type=radio], select, summary, label";
   document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest && e.target.closest(SEL);
-    if (!b || b.id === "ft-sfx-toggle") return;
+    if (!b || b.hasAttribute("data-ft-audio")) return;
     unlock();
     var k = b.disabled ? "denied" : kind(b);
     if (ac && ac.state !== "running") ac.resume().then(function () { window.ftSfx(k); }); else window.ftSfx(k);
@@ -990,17 +1101,20 @@ body.ft-booting .ft-bg { animation-play-state: paused; }
     else if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") window.ftSfx("key");
   }, true);
 
-  window.addEventListener("DOMContentLoaded", function () {
-    var b = document.createElement("button");
-    b.id = "ft-sfx-toggle"; b.type = "button";
-    b.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:10000;padding:5px 9px;border-radius:8px;border:1px solid #333;background:rgba(0,0,0,.75);font:bold 10px ui-monospace,monospace;letter-spacing:.15em;cursor:pointer";
-    function paint() { b.textContent = off ? "SOUND OFF" : "SOUND ON"; b.style.color = off ? "#666" : "#39ff9c"; }
-    b.addEventListener("click", function () {
+  window.ftAudio = {
+    sfxOn: function () { return !off; },
+    bgmOn: function () { return !mOff; },
+    toggleSfx: function () {
       off = !off; try { localStorage.setItem(KEY, off ? "1" : "0"); } catch (e) {}
-      paint(); if (!off) { unlock(); setTimeout(function () { window.ftSfx("select"); }, 60); }
-    });
-    paint(); document.body.appendChild(b);
-  });
+      if (!off) { unlock(); setTimeout(function () { window.ftSfx("select"); }, 60); }
+    },
+    toggleBgm: function () {
+      mOff = !mOff; try { localStorage.setItem(MKEY, mOff ? "1" : "0"); } catch (e) {}
+      unlock(); sync();
+    }
+  };
+  cue("rank_up", [587.33, 880], 0.22); cue("rank_first", [587.33, 880, 1174.66]); cue("win", [587.33, 880, 1174.66], 0.5);
+  cue("rank_down", [440, 293.66]); cue("lose", [440, 349.23, 293.66]); cue("unlock", [880, 1174.66], 0.28);
   window.__ftSfxNames = Object.keys(S);
 })();
 </script>
@@ -6763,6 +6877,17 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
 
+  function FtSoundButtons() {
+    const h = React.createElement;
+    const [, redraw] = useState(0);
+    const api = window.ftAudio;
+    if (!api) return null;
+    const btn = function (key, label, on, toggle) {
+      return h("button", { key: key, type: "button", "data-ft-audio": key, "aria-pressed": on, onClick: function () { toggle(); redraw(function (n) { return n + 1; }); },
+        className: "px-3 py-1.5 rounded-lg border text-[11px] font-mono whitespace-nowrap hover:border-[#00ff41]/40 " + (on ? "border-neutral-800 text-neutral-400" : "border-neutral-900 text-neutral-600 line-through") }, label);
+    };
+    return h(React.Fragment, null, btn("sfx", "SE", api.sfxOn(), api.toggleSfx), btn("bgm", "BGM", api.bgmOn(), api.toggleBgm));
+  }
   function RulesModal({ onClose }) {
     const h = React.createElement;
     return h(ModalShell, { title: "ルール", onClose, wide: true }, h("div", { className: "ft-rules" }, h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"ゴール"),h("p",{className:"ft-rules-lead"},"最終TERN終了時の",h("strong",null,"総資産（現金＋株）が最多"),"の人が勝ち。他プレイヤー全員が破産しても勝ち。")),
@@ -7535,6 +7660,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       } catch (e) {
       }
     }, [turnPhase, phase, turn]);
+    useEffect(function () {
+      if (window.ftBgm) window.ftBgm(phase === "play" ? (isLastFiveTurns(turn, totalTurns) ? 2 : 1) : 0);
+    }, [phase, turn, totalTurns]);
     function beginTurn(pls, t, tt) {
       if (t > 1) {
         const human2 = (pls || []).find((p) => !p.isAI);
@@ -8173,7 +8301,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         className: "fixed top-0 left-1/2 -translate-x-1/2 w-[50rem] h-[24rem] pointer-events-none a-breathe",
         style: { background: "radial-gradient(ellipse, rgba(0,255,65,0.08), transparent 70%)" }
       }
-    ), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 max-w-5xl mx-auto p-4 md:p-6 space-y-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between pt-2 gap-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 min-w-0" }, /* @__PURE__ */ React.createElement("div", { className: "ft-title-glow font-display font-bold text-2xl md:text-3xl tracking-tight shrink-0" }, /* @__PURE__ */ React.createElement("span", { className: "ft-title-factor" }, "FACTOR"), /* @__PURE__ */ React.createElement("span", { className: "ft-title-slash" }, " / "), /* @__PURE__ */ React.createElement("span", { className: "ft-title-trader" }, "TRADER")), /* @__PURE__ */ React.createElement("div", { className: "ft-play-title-badges flex items-center gap-1.5" }, ftEquippedBadgeRow(32))), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2" }, online.role ? React.createElement("span", { className: "px-2 py-1 rounded-lg border border-[#33d1ff]/30 text-[10px] font-mono text-[#33d1ff]" }, "ONLINE \u00B7 " + online.code) : null, /* @__PURE__ */ React.createElement(
+    ), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 max-w-5xl mx-auto p-4 md:p-6 space-y-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between pt-2 gap-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 min-w-0" }, /* @__PURE__ */ React.createElement("div", { className: "ft-title-glow font-display font-bold text-2xl md:text-3xl tracking-tight shrink-0" }, /* @__PURE__ */ React.createElement("span", { className: "ft-title-factor" }, "FACTOR"), /* @__PURE__ */ React.createElement("span", { className: "ft-title-slash" }, " / "), /* @__PURE__ */ React.createElement("span", { className: "ft-title-trader" }, "TRADER")), /* @__PURE__ */ React.createElement("div", { className: "ft-play-title-badges flex items-center gap-1.5" }, ftEquippedBadgeRow(32))), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2" }, online.role ? React.createElement("span", { className: "px-2 py-1 rounded-lg border border-[#33d1ff]/30 text-[10px] font-mono text-[#33d1ff]" }, "ONLINE \u00B7 " + online.code) : null, React.createElement(FtSoundButtons, null), /* @__PURE__ */ React.createElement(
       "button",
       {
         type: "button",
