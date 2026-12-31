@@ -1676,7 +1676,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return { quickUsed: 0, heavyBankruptIds: {}, defenseBlocked: 0, reflectOut: 0, bailouts: 0, wasLast: false, avantThisGame: 0, coinRescueUsed: false };
   }
   const TURN_TABLE = { 2: 12, 4: 22, 8: 32, 10: 32 };
-  const CARDS_TABLE = { 2: 40, 4: 40, 8: 40, 10: 40 };
+  const CARDS_TABLE = { 2: 30, 4: 30, 8: 30, 10: 30 };
+  /* 市場介入のCOIN枚数（防衛は defenseCostByRank） */
+  const FT_COST = { heavy: 5, reflect: 5, avant: 15 };
   const SERIOUS_COIN_BONUS = 10;
 
   const CPU_NAMES = [
@@ -1724,9 +1726,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     { id: "r15", cat: "C", group: "reflect", name: "反射専門家", desc: "ゲーム中に反射で妨害を10回以上返す", kind: "game", icon: "reflect", rank: "silver", threshold: 10 },
     { id: "r20", cat: "C", group: "reflect", name: "反射隠士", desc: "ゲーム中に反射で妨害を14回以上返す", kind: "game", icon: "reflect", rank: "gold", threshold: 14 },
     { id: "r25", cat: "C", group: "reflect", name: "反射天才", desc: "ゲーム中に反射で妨害を18回以上返す", kind: "game", icon: "reflect", rank: "rainbow", threshold: 18 },
-    { id: "bail2", cat: "B", group: "bailout", name: "債務帳消し", desc: "ゲーム中にCOIN帳消しを1回使用", kind: "game", icon: "scales", rank: "ash", threshold: 1 },
-    { id: "bail3", cat: "B", group: "bailout", name: "特大債務帳消し", desc: "ゲーム中にCOIN帳消しを2回使用", kind: "game", icon: "scales", rank: "gold", threshold: 2 },
-    { id: "bail5", cat: "B", group: "bailout", name: "超特大債務帳消し", desc: "ゲーム中にCOIN帳消しを3回使用", kind: "game", icon: "scales", rank: "rainbow", threshold: 3 },
     { id: "av10", cat: "C", group: "avant", name: "アバンギャルドフリーク", desc: "AVANT-GARDEを累計5回成立", kind: "cumul", icon: "avant", rank: "ash", threshold: 5 },
     { id: "av20", cat: "C", group: "avant", name: "アバンギャルドマスター", desc: "AVANT-GARDEを累計12回成立", kind: "cumul", icon: "avant", rank: "copper", threshold: 12 },
     { id: "av30", cat: "C", group: "avant", name: "アバンギャルド通", desc: "AVANT-GARDEを累計20回成立", kind: "cumul", icon: "avant", rank: "silver", threshold: 20 },
@@ -3717,23 +3716,23 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const r = Math.max(1, Math.floor(Number(rank) || 1));
     const n = Math.max(1, Math.floor(Number(aliveCount) || 1));
     if (n <= 1) return 5;
-    if (r === 1) return 10;
+    if (r === 1) return 15;
     if (r >= n) return 5;
-    return 7;
+    return 10;
   }
   /** ctx: { rank, alive } または省略（防衛コストは中間の7として扱う） */
   function hackCost(hk, ctx) {
     if (!hk) return 0;
     let c = Math.max(0, Number(hk.quick) || 0);
-    if ((hk.heavy || 0) > 0) c += 5 * (typeof hk.heavy === "number" ? Math.max(1, hk.heavy) : 1);
+    if ((hk.heavy || 0) > 0) c += FT_COST.heavy * (typeof hk.heavy === "number" ? Math.max(1, hk.heavy) : 1);
     if (hk.defense) {
-      let defC = 7;
+      let defC = 10;
       if (ctx && typeof ctx === "object") defC = defenseCostByRank(ctx.rank, ctx.alive);
       else if (typeof ctx === "number") defC = defenseCostByRank(ctx, 4);
       c += defC;
     }
-    if (hk.reflect) c += 5;
-    if (hk.avant || hk.avantSab) c += 10;
+    if (hk.reflect) c += FT_COST.reflect;
+    if (hk.avant || hk.avantSab) c += FT_COST.avant;
     return c;
   }
   function personalExecPrice(nStart, ownQuick, incomingHeavy, action) {
@@ -3852,6 +3851,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       nMap[p.id] = nStart + effectiveQuick + incH;
     });
     const execResults = {};
+    const spoils = []; // 妨害による破産で奪われるCOIN
     let updated = players.map((p) => {
       if (p.isBankrupt) {
         execResults[p.id] = {
@@ -3883,7 +3883,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       let filled = 0;
       let note = "";
       let wentBankrupt = false;
-      let bailoutCards = 0;
       let forceSold = false;
       if (order.action === "buy" && order.shares > 0 && execPrice > 0) {
         const required = order.shares * execPrice;
@@ -3895,20 +3894,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           forceSold = true;
         }
         if (cash + 1e-9 < required) {
-          const hand = p.cards.stock != null ? p.cards.stock : 0;
-          const defCost = hacks[p.id] && hacks[p.id].defense ? _defCostFor(p.id) : 0;
-          const refCost = hacks[p.id] && hacks[p.id].reflect ? 5 : 0;
-          const alreadyUsed = (hacks[p.id] && hacks[p.id].quick || 0) + ((hacks[p.id] && hacks[p.id].heavy || 0) > 0 && !heavyLands ? 5 : 0) + defCost + refCost + (hacks[p.id] && hacks[p.id].avant || hacks[p.id] && hacks[p.id].avantSab ? 10 : 0);
-          const handLeft = Math.max(0, hand - alreadyUsed);
-          const bailCost = 10 * ((p.bailouts || 0) + 1);
-          if (handLeft >= bailCost) {
-            filled = 0;
-            note = forceSold ? "\u8CC7\u91D1\u4E0D\u8DB3\u306E\u305F\u3081\u4FDD\u6709\u682A\u3092\u4EEE\u682A\u4FA1\u3067\u5F37\u5236\u58F2\u5374\u3057\u305F\u3082\u306E\u306E\u8CC7\u91D1\u304C\u8DB3\u308A\u306A\u304B\u3063\u305F\u305F\u3081\u3001\u5E33\u6D88\u3057\u306B\u306A\u308A\u307E\u3057\u305F" : "COIN" + bailCost + "\u679A\u3067\u8CB7\u4ED8\u3092\u5E33\u6D88\u3057\uFF08\u7834\u7523\u56DE\u907F\uFF09";
-            bailoutCards = bailCost;
-          } else {
+          {
             wentBankrupt = true;
             filled = 0;
-            note = forceSold ? "\u8CC7\u91D1\u4E0D\u8DB3\u306E\u305F\u3081\u4FDD\u6709\u682A\u3092\u4EEE\u682A\u4FA1\u3067\u5F37\u5236\u58F2\u5374\u3057\u305F\u3082\u306E\u306E\u8CC7\u91D1\u304C\u8DB3\u308A\u306A\u304B\u3063\u305F\u305F\u3081\u3001\u7834\u7523\u306B\u306A\u308A\u307E\u3057\u305F" : "\u7834\u7523\uFF08\u8CB7\u4ED8\u4EE3\u91D1\u3092\u652F\u6255\u4E0D\u80FD\u30FB\u5E33\u6D88\u3057\u4E0D\u53EF\uFF09";
+            note = forceSold ? "\u8CC7\u91D1\u4E0D\u8DB3\u306E\u305F\u3081\u4FDD\u6709\u682A\u3092\u4EEE\u682A\u4FA1\u3067\u5F37\u5236\u58F2\u5374\u3057\u305F\u3082\u306E\u306E\u8CC7\u91D1\u304C\u8DB3\u308A\u306A\u304B\u3063\u305F\u305F\u3081\u3001\u7834\u7523\u306B\u306A\u308A\u307E\u3057\u305F" : "\u7834\u7523\uFF08\u8CB7\u4ED8\u4EE3\u91D1\u3092\u652F\u6255\u4E0D\u80FD\uFF09";
             cash = 0;
             holdings = 0;
             avgPrice = 0;
@@ -3996,8 +3985,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           return raw;
         }() : 0,
         bankrupt: wentBankrupt,
-        bailout: bailoutCards > 0,
-        bailoutCards,
         forceSoldAtBase: !!forceSold,
         coinRescue: hacks[p.id] && hacks[p.id].coinRescue || "",
         shares: filled,
@@ -4007,15 +3994,15 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         finalN: nMap[p.id]
       };
       const defCostUsed = hacks[p.id] && hacks[p.id].defense ? _defCostFor(p.id) : 0;
-      const refCostUsed = hacks[p.id] && hacks[p.id].reflect ? 5 : 0;
-      const avantCostUsed = hacks[p.id] && hacks[p.id].avant || hacks[p.id] && hacks[p.id].avantSab ? 10 : 0;
+      const refCostUsed = hacks[p.id] && hacks[p.id].reflect ? FT_COST.reflect : 0;
+      const avantCostUsed = hacks[p.id] && hacks[p.id].avant || hacks[p.id] && hacks[p.id].avantSab ? FT_COST.avant : 0;
       // 妨害: 防衛・反射していない「売買中」の生存相手が1人以上いれば着弾成功 → COIN5枚返却
       // stay（様子見）への着弾は成功判定にしない
       let heavyCostUsed = 0;
       let heavyRefunded = false;
       if ((hacks[p.id] && hacks[p.id].heavy || 0) > 0) {
         heavyRefunded = heavyLands;
-        heavyCostUsed = heavyLands ? 0 : 5;
+        heavyCostUsed = heavyLands ? 0 : FT_COST.heavy;
       }
       // 現金0かつ保有0で破産未確定の場合は破産扱い（COIN補充等で総資産が0になるケース）
       if (!wentBankrupt) {
@@ -4035,7 +4022,23 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           }
         }
       }
-      const used = (hacks[p.id] && hacks[p.id].quick || 0) + heavyCostUsed + defCostUsed + refCostUsed + avantCostUsed + bailoutCards;
+      const used = (hacks[p.id] && hacks[p.id].quick || 0) + heavyCostUsed + defCostUsed + refCostUsed + avantCostUsed;
+      /* 妨害が原因の破産か（妨害が無ければ買えていた場合のみ） */
+      if (wentBankrupt && order.action === "buy" && execPrice > 0) {
+        const natural = personalExecPrice(nStart, hacks[p.id] && hacks[p.id].quick || 0, 0, "buy");
+        let from = [];
+        if (forcedBySabMap[p.id]) from = [sabForceFromId];
+        else if (!(hacks[p.id] && hacks[p.id].avant) && !defenseMap[p.id] && !reflectMap[p.id]) {
+          from = Object.keys(rawIncomingFrom[p.id] || {});
+        }
+        // cash は保有株の強制売却後の金額（破産時は0に消去済みのため元の値から再計算）
+        const liquid = (Number(p.cash) || 0) + (Number(p.holdings) || 0) * Math.max(0, Number(priceBefore) || 0);
+        if (from.length && execPrice > natural && order.shares * natural <= liquid + 1e-9) {
+          const rest = (p.cards.stock || 0) - used + (hacks[p.id] && hacks[p.id]._rescueAdd || 0);
+          const coins = Math.max(0, rest);
+          if (coins > 0) spoils.push({ victim: p.id, from: from.map(String), coins: coins });
+        }
+      }
       let cards;
       if (wentBankrupt) {
         cards = { stock: 0 };
@@ -4058,11 +4061,24 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         holdings,
         avgPrice,
         cards,
-        bailouts: (p.bailouts || 0) + (bailoutCards > 0 ? 1 : 0),
         isBankrupt: wentBankrupt || !!p.isBankrupt,
         history: [...p.history || [], tv],
         avantUsed: !!p.avantUsed || !!(hacks[p.id] && hacks[p.id].avant) || !!(hacks[p.id] && hacks[p.id].avantSab)
       };
+    });
+    // ---- COIN奪取: 仕掛けた側で山分け（端数は総資産の少ない順。自分も破産した人は対象外）----
+    spoils.forEach((sp) => {
+      const takers = updated.filter((q) => q && !q.isBankrupt && sp.from.indexOf(String(q.id)) >= 0)
+        .sort((a, b) => totalValue(a.cash, a.holdings, priceBefore) - totalValue(b.cash, b.holdings, priceBefore));
+      if (!takers.length) return;
+      takers.forEach((q, i) => {
+        const gain = Math.floor(sp.coins / takers.length) + (i < sp.coins % takers.length ? 1 : 0);
+        if (gain <= 0) return;
+        updated = updated.map((x) => x.id === q.id ? { ...x, cards: { stock: (x.cards.stock || 0) + gain } } : x);
+        const er = execResults[q.id];
+        if (er) er.loot = (er.loot || 0) + gain;
+      });
+      if (execResults[sp.victim]) execResults[sp.victim].looted = sp.coins;
     });
     // ---- 税・補助（清算後の総資産順位）----
     // 最初の3TERNとラスト5TERNは課税・補助なし
@@ -4329,7 +4345,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const avantPending = !p.avantUsed;
     let worth = false;
     if (need) worth = true;                                           // 破産回避の防衛枠が要る
-    else if (avantPending && progR >= 0.25 && st < 10) worth = true;  // 奥義の弾(10枚)を確保
+    else if (avantPending && progR >= 0.25 && st < FT_COST.avant) worth = true;  // 奥義の弾(10枚)を確保
     else if (P.rescue === "ev" && preEndgame && st === 0 && (humanAhead || humanTrading)) worth = true;
     if (worth) {
       if (st === 0) choice = (avantPending || need) ? "zero10" : "half5";
@@ -4390,9 +4406,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
     const all = Math.floor(cash / price);
     const safe = Math.min(all, Math.floor(liq / hit));
-    const coins = (self && self.cards && self.cards.stock) || 0;
     const want = Math.floor(all * size);
-    const shares = (safe < want * 0.3 && coins >= 10) ? want : Math.min(want, safe);
+    const shares = Math.min(want, safe);
     return shares > 0 ? { action: "buy", shares: shares } : { action: "stay", shares: 0 };
   }
   /* CPUの気質: act=様子見の場面でも動く確率 / min,max=その時に使う割合 / coin=操作COINの目安 / jam=思いつきの妨害確率 */
@@ -4673,11 +4688,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const self = (playersList || []).find(function (p) { return p && String(p.id) === String(selfId); });
     const tm = ftTemperOf(self || { id: selfId });
     const stock = cards.stock != null ? cards.stock : 0;
-    const guard = (out.defense ? 5 : 0) + (out.reflect ? 5 : 0);
+    const guard = (out.defense ? 10 : 0) + (out.reflect ? FT_COST.reflect : 0);
     let heavy = Number(out.heavy) > 0 ? 1 : 0;
     let quick = Number(out.quick) || 0;
-    if (!heavy && Math.random() < tm.jam && stock - guard - quick >= 10) heavy = 1;
-    const free = Math.max(0, stock - guard - heavy * 5 - 5); // 防衛用に5枚は残す
+    if (!heavy && Math.random() < tm.jam && stock - guard - quick >= FT_COST.heavy + 5) heavy = 1;
+    const free = Math.max(0, stock - guard - heavy * FT_COST.heavy - 5); // 防衛用に5枚は残す
     if (order && order.action !== "stay" && tm.coin) quick = Math.max(quick, Math.min(free, tm.coin + Math.floor(Math.random() * 3)));
     if (tm === FT_TEMPERS.saver && turn / totalTurns < 0.75) quick = Math.floor(quick * 0.3);
     out.heavy = heavy;
@@ -4686,6 +4701,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
   function aiDecideCardsBase(cards, turn, totalTurns, order, nStart, priceBefore, allOrders, selfId, playersList) {
   const progress = turn / totalTurns;
+  const HV = FT_COST.heavy, RF = FT_COST.reflect, AV = FT_COST.avant;
+  const DF = (function () {
+    const ri = rankByTotalValue(playersList || [], priceBefore);
+    return defenseCostByRank((ri.rankMap && ri.rankMap[selfId]) || 1, (ri.ranked && ri.ranked.length) || 1);
+  })();
   const remainingTurns = Math.max(1, totalTurns - turn + 1);
   const selfAction = ((order) && (order).action) || "stay";
   const selfShares = ((order) && (order).shares) || 0;
@@ -4706,7 +4726,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   const last5Now = isLastFiveTurns(turn, totalTurns);
   // COIN予算：奥義未使用の間は奥義(10)+防衛予備を常に確保
   let reserveFloor = 0;
-  if (P.reserveBase) reserveFloor = last5Now ? (avantPending ? 10 : 0) : (avantPending ? 15 : 5);
+  if (P.reserveBase) reserveFloor = last5Now || progress < 0.6 ? 0 : (avantPending ? AV : 0);
 
   // --- 操作: 前半も適度に使い、後半用に温存する配分 ---
   // 理想消費ペース: 経過割合に応じてCOINの一部を残す
@@ -4783,7 +4803,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (tv > selfTVH * 1.05) behindHumForHeavy = true;
     });
   }
-  if (turn > 3 && stock - bestQuick >= 5 && playersList && playersList.length) {
+  if (turn > 3 && stock - bestQuick >= HV && playersList && playersList.length) {
     // COIN温存大幅下方: 妨害を積極使用（人間負け時はほぼ0）
     let coinReserve = progress < 0.3 ? Math.max(3, Math.ceil(stock * 0.22))
       : progress < 0.5 ? Math.max(2, Math.ceil(stock * 0.12))
@@ -4798,7 +4818,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       coinReserve = Math.max(0, Math.floor(coinReserve * 0.4));
     }
     coinReserve = Math.max(coinReserve, reserveFloor);
-    const canAffordHeavy = stock - bestQuick - coinReserve >= 5;
+    const canAffordHeavy = stock - bestQuick - coinReserve >= HV;
 
     let bestTarget = null;
     let bestScore = -1;
@@ -4856,6 +4876,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       // 小口で破産にもならない妨害はほぼ捨てる
       if (!bankruptShot && !multiBankrupt && totalLoss < 3500) score *= 0.12;
 
+      // 破産で奪えるCOINが多い相手ほど狙う
+      if (bankruptShot || multiBankrupt) score *= 1 + Math.min(40, (pl.cards && pl.cards.stock) || 0) / 40;
       if (score > bestScore) {
         bestScore = score;
         bestTarget = pl;
@@ -4864,7 +4886,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       }
     });
 
-    if (bestTarget && (canAffordHeavy || (bestIsBankruptShot && stock - bestQuick - 5 >= (P.reserveBase && avantPending ? 10 : 0)))) {
+    if (bestTarget && (canAffordHeavy || (bestIsBankruptShot && stock - bestQuick - HV >= (P.reserveBase && avantPending ? AV : 0)))) {
       let fireChance = 0;
       const targetIsHuman = !bestTarget.isAI;
       if (bestIsBankruptShot) {
@@ -4880,10 +4902,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         if (behindHumForHeavy) fireChance = Math.min(0.95, fireChance + 0.18);
         if (isPreferredTurn) fireChance += 0.06;
       } else {
-        // CPU相手は重複抑制しつつ、終盤は少し上げる
-        fireChance = progress < 0.6 ? 0.05 : 0.1;
-        if (bestIsBankruptShot) fireChance = progress < 0.6 ? 0.14 : 0.22;
-        if (selfAction === "stay") fireChance += 0.05;
+        // CPU相手でも、COINを奪える一撃は積極的に狙う
+        fireChance = progress < 0.6 ? 0.2 : 0.3;
+        if (bestIsBankruptShot) fireChance = 0.85;
+        if (selfAction === "stay") fireChance += 0.1;
       }
       if (stock < 12 && !bestIsBankruptShot) fireChance *= targetIsHuman ? 0.55 : 0.28;
       if (stock < 8 && bestIsBankruptShot) fireChance *= 0.78;
@@ -4900,7 +4922,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
   }
 
-  if (bestQuick + (bestHeavy > 0 ? 5 : 0) > stock) bestHeavy = 0;
+  if (bestQuick + (bestHeavy > 0 ? HV : 0) > stock) bestHeavy = 0;
 
   // --- 防衛 / 反射 ---
   // CPU鉄則: 『破産』を絶対に避ける。破産は買いでのみ発生。
@@ -4936,16 +4958,16 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     // 鉄則: 破産確定級 → 100%防衛/反射。COINが足りなければ妨害・操作を削って枠を確保。
     if (willBankruptIfHit) {
       // 鉄則: 破産確定級の大口買い → 必ず防衛 or 反射（反射跳ね返りリスクがあるため基本は防衛）
-      let spent = bestQuick + (bestHeavy > 0 ? 5 : 0);
-      if (stock - spent < 5) {
+      let spent = bestQuick + (bestHeavy > 0 ? HV : 0);
+      if (stock - spent < DF) {
         bestHeavy = 0;
         spent = bestQuick;
       }
-      if (stock - spent < 5) {
-        bestQuick = Math.max(0, stock - 5);
+      if (stock - spent < DF) {
+        bestQuick = Math.max(0, stock - DF);
         spent = bestQuick;
       }
-      if (stock >= 5 && stock - spent >= 5) {
+      if (stock >= DF && stock - spent >= DF) {
         // 自分が妨害を撃つ/超大口 → 防衛必須。それ以外は防衛優先で反射も可
         if (bestHeavy > 0 || selfShares >= 30) {
           useDefense = 1;
@@ -4960,9 +4982,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       }
     } else {
       // 破産までは行かないが、高値づかみリスクがある場合は従来どおり確率防衛
-      let afterQH = bestQuick + (bestHeavy > 0 ? 5 : 0);
+      let afterQH = bestQuick + (bestHeavy > 0 ? HV : 0);
       let leftAfter = stock - afterQH;
-      if (leftAfter >= 5) {
+      if (leftAfter >= DF) {
         let protectChance = 0;
         const overpayRisk = priceHit > priceSafe * 1.5 && selfShares >= 10;
         if (overpayRisk) protectChance = 0.28;
@@ -4982,9 +5004,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // （破産は買いでのみ発生するため、売りでCOINを防衛に回さない）
 
   // 予算超過時は妨害→操作を削って防衛/反射を優先（破産回避が最優先）
-  if ((useDefense || useReflect) && bestQuick + (bestHeavy > 0 ? 5 : 0) + 5 > stock) {
+  if ((useDefense || useReflect) && bestQuick + (bestHeavy > 0 ? HV : 0) + DF > stock) {
     bestHeavy = 0;
-    if (bestQuick + 5 > stock) bestQuick = Math.max(0, stock - 5);
+    if (bestQuick + DF > stock) bestQuick = Math.max(0, stock - DF);
   }
   if (useDefense && useReflect) useReflect = 0; // 同時不可・防衛優先
   // 最初の3TERNは通常妨害が無いため防衛/反射は使わない（COIN温存）
@@ -4995,22 +5017,22 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // 妨害使用時の反射対策: 跳ね返り被妨害で破産するなら防衛必須（反射では防げない）
   if (bestHeavy > 0 && turn > 3 && selfAction === "buy" && selfShares >= 1) {
     if (wouldBankruptOnHit(bestQuick, selfShares)) {
-      const spentQH = bestQuick + 5;
+      const spentQH = bestQuick + HV;
       let handAfterQH = Math.max(0, stock - spentQH);
-      if (handAfterQH < 5) {
+      if (handAfterQH < DF) {
         // 操作を削って防衛枠を確保
-        bestQuick = Math.max(0, stock - 5 - 5);
-        handAfterQH = Math.max(0, stock - bestQuick - 5);
+        bestQuick = Math.max(0, stock - DF - HV);
+        handAfterQH = Math.max(0, stock - bestQuick - HV);
       }
-      if (handAfterQH >= 5) {
+      if (handAfterQH >= DF) {
         useDefense = 1;
         useReflect = 0;
       }
     }
   }
   // 防衛併用で予算超過なら操作を削る
-  if ((useDefense || useReflect) && bestQuick + (bestHeavy > 0 ? 5 : 0) + 5 > stock) {
-    const room = Math.max(0, stock - (bestHeavy > 0 ? 5 : 0) - 5);
+  if ((useDefense || useReflect) && bestQuick + (bestHeavy > 0 ? HV : 0) + DF > stock) {
+    const room = Math.max(0, stock - (bestHeavy > 0 ? HV : 0) - DF);
     bestQuick = Math.min(bestQuick, room);
   }
 
@@ -5021,13 +5043,13 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   let avantSab = 0;
   let avantPrice = 1000;
   const selfPl = (playersList || []).find((pl) => pl && String(pl.id) === String(selfId));
-  const stockLeft = stock - bestQuick - (bestHeavy > 0 ? 5 : 0) - (useDefense ? 5 : 0) - (useReflect ? 5 : 0);
+  const stockLeft = stock - bestQuick - (bestHeavy > 0 ? HV : 0) - (useDefense ? DF : 0) - (useReflect ? RF : 0);
   // 奥義AVANT-GARDE操作は大口買い（数万株以上）専用。中盤〜終盤で使用。
   // CPUは進行度40%〜100%（中盤〜後半）でのみ使用。
   const AVANT_BIG = 100000;
   if (
     selfPl && !selfPl.avantUsed && !selfPl.isBankrupt &&
-    stockLeft >= 10 &&
+    stockLeft >= AV &&
     progress >= P.gate
   ) {
     // --- 奥義（妨害）: 大口買いに99999円。1円では使わない ---
@@ -5155,7 +5177,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     // 鉄則: 自分が破産回避必要な大口買い（数万株以上）では操作型AVANT-GARDEを優先
     if (mustProtectBankruptcy && selfAction === "buy" && ftBigRelBuy(selfShares, priceBefore, selfPl ? selfPl.cash : 0)) {
       pickSab = false;
-      if (stockLeft >= 10 && selfPl && !selfPl.avantUsed) {
+      if (stockLeft >= AV && selfPl && !selfPl.avantUsed) {
         avChance = Math.max(avChance, 0.92);
         avPrice = 1;
       }
@@ -5202,10 +5224,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         useDefense = 0;
         useReflect = 0;
       }
-      if (!avant && !avantSab && stock >= 5) {
+      if (!avant && !avantSab && stock >= DF) {
         useDefense = 1;
         useReflect = 0;
-        if (bestQuick + 5 > stock) bestQuick = Math.max(0, stock - 5);
+        if (bestQuick + DF > stock) bestQuick = Math.max(0, stock - DF);
       }
     } else if (humanAlive) {
       // 非一位CPU: 人間不利 or 自己有利を優先
@@ -5224,7 +5246,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       });
 
       // 人間の大口買いがある → 奥義妨害 or 通常妨害を積極化
-      if (!avant && !avantSab && stock >= 10 && selfPl && !selfPl.avantUsed && humanBuyingBig && bestHumanBuyShares >= 1) {
+      if (!avant && !avantSab && stock >= AV && selfPl && !selfPl.avantUsed && humanBuyingBig && bestHumanBuyShares >= 1) {
         const forced = 99999;
         let canBankruptHuman = false;
         (playersList || []).forEach((pl) => {
@@ -5247,28 +5269,28 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       }
       if (!avant && !avantSab) {
         // 通常妨害で人間を狙う（枠があれば）
-        if (stock - bestQuick - (P.reserveBase && avantPending ? 10 : 0) >= 5 && (humanBuyingBig || humanSelling || Math.random() < 0.55)) {
+        if (stock - bestQuick - (P.reserveBase && avantPending ? AV : 0) >= HV && (humanBuyingBig || humanSelling || Math.random() < 0.55)) {
           bestHeavy = Math.max(bestHeavy, 1);
         }
         // 自分の売買が有利になる操作を厚く
         if ((selfAction === "buy" || selfAction === "sell") && selfShares >= 1 && stock >= 2) {
-          const reserveDef = (humanAlive ? 5 : 0) + (P.reserveBase && avantPending ? 10 : 0);
-          const spendable = Math.max(0, stock - reserveDef - (bestHeavy > 0 ? 5 : 0));
+          const reserveDef = (humanAlive ? DF : 0) + (P.reserveBase && avantPending ? AV : 0);
+          const spendable = Math.max(0, stock - reserveDef - (bestHeavy > 0 ? HV : 0));
           if (spendable > bestQuick) {
             bestQuick = Math.min(spendable, Math.max(bestQuick, Math.min(4, spendable)));
           }
         }
         // 防衛/反射: 人間の妨害・奥義に備え確保
-        let spent = bestQuick + (bestHeavy > 0 ? 5 : 0) + (useDefense ? 5 : 0) + (useReflect ? 5 : 0);
-        if (stock - spent < 5 && stock >= 5) {
-          if (bestHeavy > 0 && stock - bestQuick - 5 >= 5) {
-            bestQuick = Math.max(0, stock - 5 - 5);
+        let spent = bestQuick + (bestHeavy > 0 ? HV : 0) + (useDefense ? DF : 0) + (useReflect ? RF : 0);
+        if (stock - spent < DF && stock >= DF) {
+          if (bestHeavy > 0 && stock - bestQuick - HV >= DF) {
+            bestQuick = Math.max(0, stock - DF - HV);
           } else {
             bestHeavy = 0;
-            bestQuick = Math.max(0, Math.min(bestQuick, stock - 5));
+            bestQuick = Math.max(0, Math.min(bestQuick, stock - DF));
           }
         }
-        if (stock - bestQuick - (bestHeavy > 0 ? 5 : 0) >= 5) {
+        if (stock - bestQuick - (bestHeavy > 0 ? HV : 0) >= DF) {
           if (!useDefense && !useReflect) {
             // 人間が攻めてきそうなら反射、そうでなければ防衛
             if (humanBuyingBig && Math.random() < 0.35) {
@@ -5279,16 +5301,16 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               useReflect = 0;
             }
           }
-          if (bestQuick + (bestHeavy > 0 ? 5 : 0) + 5 > stock) {
+          if (bestQuick + (bestHeavy > 0 ? HV : 0) + DF > stock) {
             bestHeavy = 0;
-            bestQuick = Math.max(0, stock - 5);
+            bestQuick = Math.max(0, stock - DF);
           }
         }
         // 奥義AVANT-GARDE操作: 大口買い（数万株以上）のみ。売りでは使わない
         if (
           !avant && !avantSab &&
           selfPl && !selfPl.avantUsed && !selfPl.isBankrupt &&
-          stock - (useDefense ? 5 : 0) - (useReflect ? 5 : 0) >= 10 &&
+          stock - (useDefense ? DF : 0) - (useReflect ? RF : 0) >= AV &&
           selfAction === "buy" && ftBigRelBuy(selfShares, priceBefore, selfPl ? selfPl.cash : 0)
         ) {
           avant = 1;
@@ -5322,8 +5344,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     if (!hack.avant && !hack.avantSab && (players || []).length > 2) {
       hack.quick = Math.round(hack.quick * st.op);
       if (hack.heavy && Math.random() > st.atk) hack.heavy = 0;
-      else if (!hack.heavy && st.atk > 1 && stock >= 15 && Math.random() < (st.atk - 1) * 0.35) hack.heavy = 1;
-      if (!hack.defense && !hack.reflect && stock >= 15 && Math.random() < st.def) {
+      else if (!hack.heavy && stock >= 10 && Math.random() < 0.12 * st.atk) hack.heavy = 1;
+      if (!hack.defense && !hack.reflect && stock >= 15 && Math.random() < st.def * 0.5) {
         if (Math.random() < 0.7) hack.defense = true; else hack.reflect = true;
       }
     }
@@ -5479,7 +5501,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   function ftLimitCpuHeavyAndAvant(players, hacks, orders) {
     const alive = (players || []).filter(function (p) { return p && p.isAI && !p.isBankrupt && hacks[p.id]; });
     const aiHeavy = alive.filter(function (p) { return (Number(hacks[p.id].heavy) || 0) > 0; });
-    const heavySlots = alive.length >= 5 ? 2 : 1;
+    const heavySlots = alive.length >= 5 ? 3 : 2;
     if (aiHeavy.length > heavySlots) {
       aiHeavy.sort(function (a, b) {
         const oa = ((orders[a.id] || {}).action === "stay") ? 1 : 0;
@@ -5511,6 +5533,19 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           hacks[p.id] = nh;
         });
       }
+    });
+  }
+  /* CPUが自分の操作で株価を上げて買えなくなる自滅を防ぐ（買える中で最も安い枚数へ下げる） */
+  function ftCpuSafeQuick(players, hacks, orders, nStart, basePrice) {
+    (players || []).forEach(function (p) {
+      const h = hacks[p.id], o = orders[p.id];
+      if (!p || !p.isAI || p.isBankrupt || !h || !o || o.action !== "buy" || h.avant || !(h.quick > 0)) return;
+      const liq = (Number(p.cash) || 0) + (Number(p.holdings) || 0) * (Number(basePrice) || 0);
+      const cost = function (q) { return o.shares * personalExecPrice(nStart, q, 0, "buy"); };
+      if (cost(h.quick) <= liq) return;
+      let best = 0;
+      for (let q = 1; q < h.quick; q++) if (cost(q) < cost(best)) best = q;
+      h.quick = best;
     });
   }
   function aiDecideTurn(player, nStart, basePrice, turn, totalTurns, players) {
@@ -6198,8 +6233,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         React.createElement("div", { className: "text-right font-mono text-xs text-neutral-500 min-w-0 ml-3 break-all" },
           React.createElement("div", null, "所持金 ¥" + player.cash.toLocaleString()),
           React.createElement("div", null, "保有 " + player.holdings + "株"),
-          React.createElement("div", null, "COIN " + stock + "枚"),
-          React.createElement("div", null, "次の帳消し " + (10 * ((player.bailouts || 0) + 1)) + "枚")
+          React.createElement("div", null, "COIN " + stock + "枚")
         )
       ),
 
@@ -6484,7 +6518,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         disabled: early,
         icon: "crosshair",
         title: "\u59A8\u5BB3",
-        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : "5\u679A \xB7 \u81EA\u5206\u4EE5\u5916\u306E N \u306B +1"
+        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : "5\u679A \xB7 \u81EA\u5206\u4EE5\u5916\u306E N \u306B +1\uFF08\u7834\u7523\u3055\u305B\u308B\u3068COIN\u596A\u53D6\uFF09"
       }
     ), /* @__PURE__ */ React.createElement(
       IntervRow,
@@ -6495,7 +6529,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         disabled: early,
         icon: "shield",
         title: "\u9632\u885B",
-        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : ("\u9806\u4F4D\u3067\u30B3\u30B9\u30C8\u5909\u52D5\n\uFF081\u4F4D\uFF1A10\u679A/2\u4F4D\u301C\uFF1A7\u679A/\u6700\u4E0B\u4F4D\uFF1A5\u679A\uFF09\n\u88AB\u59A8\u5BB3\u3092\u7121\u52B9\u5316\uFF08\u4ECA " + defCostNow + "\u679A\uFF09")
+        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : ("\u9806\u4F4D\u3067\u30B3\u30B9\u30C8\u5909\u52D5\n\uFF081\u4F4D\uFF1A15\u679A/2\u4F4D\u301C\uFF1A10\u679A/\u6700\u4E0B\u4F4D\uFF1A5\u679A\uFF09\n\u88AB\u59A8\u5BB3\u3092\u7121\u52B9\u5316\uFF08\u4ECA " + defCostNow + "\u679A\uFF09")
       }
     ), /* @__PURE__ */ React.createElement(
       IntervRow,
@@ -6517,7 +6551,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         disabled: !!player.avantUsed,
         icon: "heptagram",
         title: "\u5965\u7FA9\uFF1AAVANT-GARDE-\u64CD\u4F5C",
-        desc: player.avantUsed ? "\u4ECA\u30B2\u30FC\u30E0\u4F7F\u7528\u6E08\u307F" : "10\u679A \xB7 \u81EA\u5206\u306E\u57F7\u884C\u682A\u4FA1\u3092\u6307\u5B9A"
+        desc: player.avantUsed ? "\u4ECA\u30B2\u30FC\u30E0\u4F7F\u7528\u6E08\u307F" : "15\u679A \xB7 \u81EA\u5206\u306E\u57F7\u884C\u682A\u4FA1\u3092\u6307\u5B9A"
       }
     ), /* @__PURE__ */ React.createElement(
       IntervRow,
@@ -6528,7 +6562,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         disabled: early || !!player.avantUsed,
         icon: "heptagram",
         title: "\u5965\u7FA9\uFF1AAVANT-GARDE-\u59A8\u5BB3",
-        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : player.avantUsed ? "\u4ECA\u30B2\u30FC\u30E0\u4F7F\u7528\u6E08\u307F" : "10\u679A \xB7 \u4ED6\u4EBA\u306E\u682A\u4FA1\u3092\u5F37\u5236\uFF08\u9632\u885B\u3067\u7121\u52B9\u53EF\uFF09"
+        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : player.avantUsed ? "\u4ECA\u30B2\u30FC\u30E0\u4F7F\u7528\u6E08\u307F" : "15\u679A \xB7 \u4ED6\u4EBA\u306E\u682A\u4FA1\u3092\u5F37\u5236\uFF08\u9632\u885B\u3067\u7121\u52B9\u53EF\uFF09"
       }
     ), (hack.avant || hack.avantSab) && /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 rounded-xl border p-3", style: { borderColor: "rgba(192,132,252,0.35)", background: "rgba(192,132,252,0.06)" } }, /* @__PURE__ */ React.createElement("span", { className: "font-mono text-xs shrink-0", style: { color: C.avant } }, "\u57F7\u884C\u682A\u4FA1"), /* @__PURE__ */ React.createElement(
       Input,
@@ -6551,14 +6585,14 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         const ap = Math.max(1, Math.min(99999, Math.floor(Number(hack.avantPrice) || 1)));
         effectKids.push(React.createElement("p", { key: "av", className: "text-[12px] leading-relaxed text-neutral-300 mb-1.5" },
           React.createElement("b", { style: { color: C.avant } }, "奥義：AVANT-GARDE-操作"),
-          "：自分の執行株価を ", React.createElement("b", { className: "text-white" }, ap + "円"), " に指定（COIN10枚・1ゲーム1回）"
+          "：自分の執行株価を ", React.createElement("b", { className: "text-white" }, ap + "円"), " に指定（COIN15枚・1ゲーム1回）"
         ));
       }
       if (hack.avantSab) {
         const ap = Math.max(1, Math.min(99999, Math.floor(Number(hack.avantPrice) || 1)));
         effectKids.push(React.createElement("p", { key: "avs", className: "text-[12px] leading-relaxed text-neutral-300 mb-1.5" },
           React.createElement("b", { style: { color: C.avant } }, "奥義：AVANT-GARDE-妨害"),
-          "：他プレイヤーの執行株価を ", React.createElement("b", { className: "text-white" }, ap + "円"), " に強制（防衛で無効可・COIN10枚）"
+          "：他プレイヤーの執行株価を ", React.createElement("b", { className: "text-white" }, ap + "円"), " に強制（防衛で無効可・COIN15枚）"
         ));
       }
       if (!hack.avant && !hack.avantSab && q > 0) {
@@ -6826,7 +6860,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (r.reflect) t.push({ c: "#f0f0f0", l: "反射" + (r.reflectedOut ? "×" + r.reflectedOut : ""), k: "reflect", side: "own" });
       if (r.avant) t.push({ c: "#c084fc", l: "AVANT-GARDE操作", k: "avant", side: "own" });
       if (r.avantSab) t.push({ c: "#c084fc", l: "AVANT-GARDE妨害", k: "avantSab", side: "own" });
-      if (r.bailout) t.push({ c: "#ffb648", l: "帳消し", k: null, side: "own" });
+      if (r.loot > 0) t.push({ c: "#ffd400", l: "COIN奪取 +" + r.loot, k: null, side: "own" });
+      if (r.looted > 0) t.push({ c: "#ff4d6d", l: "COINを奪われた -" + r.looted, k: null, side: "in" });
       if ((r.taxPaid || 0) > 0) t.push({ c: "#9ca3af", l: "税 -" + Math.floor(r.taxPaid).toLocaleString() + "円", k: null, side: "own" });
       if ((r.subsidy || 0) > 0) t.push({ c: "#39ff9c", l: "補助 +" + Math.floor(r.subsidy).toLocaleString() + "円", k: null, side: "own" });
       if (r.coinRescue === "half5") t.push({ c: "#ffb648", l: "補充+5", k: null, side: "own" });
@@ -6859,7 +6894,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (r.reflect) own.push("反射：妨害を発動者へ返した" + (r.reflectedOut ? "（×" + r.reflectedOut + "）" : ""));
       if (r.avant) own.push("奥義：AVANT-GARDE-操作 → 株価 " + r.execPrice + " 円に指定");
       if (r.avantSab) own.push("奥義：AVANT-GARDE-妨害を発動");
-      if (r.bailout) own.push("帳消し：COIN" + r.bailoutCards + "枚で買付キャンセル");
       if (r.coinRescue === "half5") own.push("COIN補充：総資産50% → +5枚");
       if (r.coinRescue === "zero10") own.push("COIN補充：総資産75% → +10枚");
       if (h > 0) incoming.push("被妨害 +" + h + "：Nに加算");
@@ -6957,7 +6991,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               (function () {
                 var ownL = (logs && logs.own) ? logs.own : (Array.isArray(logs) ? logs : []);
                 var inL = (logs && logs.incoming) ? logs.incoming : [];
-                var intervention = ownL.length > 1 || inL.length > 0 || (r.ownQuick || 0) > 0 || (r.usedHeavy || r.heavy || 0) > 0 || r.heavyUsed || (r.incomingHeavy || 0) > 0 || r.defense || r.reflect || r.avant || r.avantSab || r.forcedBySab || r.sabBlockedByDef || (r.reflectedTo || 0) > 0 || r.bailout || r.coinRescue;
+                var intervention = ownL.length > 1 || inL.length > 0 || (r.ownQuick || 0) > 0 || (r.usedHeavy || r.heavy || 0) > 0 || r.heavyUsed || (r.incomingHeavy || 0) > 0 || r.defense || r.reflect || r.avant || r.avantSab || r.forcedBySab || r.sabBlockedByDef || (r.reflectedTo || 0) > 0 || r.coinRescue;
                 var kids = [];
                 if (intervention) {
                   kids.push(React.createElement("div", {
@@ -7017,8 +7051,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return h(ModalShell, { title: "ルール", onClose, wide: true }, h("div", { className: "ft-rules" }, h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"ゴール"),h("p",{className:"ft-rules-lead"},"最終TERN終了時の",h("strong",null,"総資産（現金＋株）が最多"),"の人が勝ち。他プレイヤー全員が破産しても勝ち。")),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"株価"),h("div",{className:"ft-rule-block"},h("div",{className:"ft-rule-formula"},"株価 = N の素因数の合計"),h("div",{className:"ft-rule-chips"},h("span",{className:"ft-chip"},"例 12=2×2×3 → 7円"),h("span",{className:"ft-chip up"},"素数 → 高い"),h("span",{className:"ft-chip down"},"2の累乗 → 安い")),h("p",{className:"ft-rules-note"},"各プレイヤーの株価は個別計算（共通の最終株価はない）"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"1 TERN の流れ"),h("div",{className:"ft-flow"},h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"1"),h("div",{className:"ft-flow-body"},h("b",null,"開示"),h("span",null,"N と仮株価を公開"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"2"),h("div",{className:"ft-flow-body"},h("b",null,"注文"),h("span",null,"買い / 売り / 様子見（秘密）"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"3"),h("div",{className:"ft-flow-body"},h("b",null,"市場介入"),h("span",null,"COINで操作・妨害など"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"4"),h("div",{className:"ft-flow-body"},h("b",null,"清算"),h("span",null,"個人株価で精算"))))),
-      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"COIN"),h("ul",{className:"ft-rules-bullets"},h("li",null,"開始時に一律40枚（SERIOUSは50枚）。市場介入専用"),h("li",null,"補充：5枚以下→総資産50%で+5／0枚→総資産75%で+10（市場介入中・ラスト5は不可）"),h("li",null,h("strong",null,"破産"),"：買い代金を現金＋全株売却でも払えないとき"),h("li",null,h("strong",null,"帳消し"),"：COINを払ってその買いをキャンセル（破産回避）。1回目10枚・2回目20枚・3回目30枚…と回数ごとに+10枚、回数の上限なし"))),
-      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"市場介入"),h("div",{className:"ft-card-types"},h("div",{className:"ft-card-type op"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"op",size:26}),"操作"),h("ul",null,h("li",null,"1枚で自分のN+1（枚数分可）"),h("li",null,"自分の株価だけ操作"),h("li",null,"被妨害で無効"))),h("div",{className:"ft-card-type sab"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"sab",size:26}),"妨害"),h("ul",null,h("li",null,"5枚・自分以外のN+1"),h("li",null,"自分には無効・重複可"),h("li",null,"成功時（売買中の相手に防衛・反射されず着弾）はCOIN返却"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type def"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"def",size:26}),"防衛"),h("ul",null,h("li",null,"順位でコスト変動"),h("li",null,"（1位：10枚/2位〜：7枚/最下位：5枚）"),h("li",null,"被妨害を無効化"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type reflect"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"reflect",size:26}),"反射"),h("ul",null,h("li",null,"5枚・妨害を発動者へ返す（防衛と排他）"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avant",size:26}),"奥義：AVANT-GARDE-操作"),h("ul",null,h("li",null,"10枚・自分の株価指定（1ゲーム1回）"),h("li",null,"1〜99999円を指定"),h("li",null,"被妨害無効"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avantSab",size:26}),"奥義：AVANT-GARDE-妨害"),h("ul",null,h("li",null,"10枚・他人の株価を強制（防衛で無効可）"),h("li",null,"1〜99999円を指定・1ゲーム1回"),h("li",null,"最初の3TERN不可")))),h("p",{className:"ft-rules-note",style:{marginTop:8}},"奥義は操作／妨害どちらか一方のみ。他COINと併用不可。重複時は総資産が少ない側が優先。")),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"COIN"),h("ul",{className:"ft-rules-bullets"},h("li",null,"開始時に一律30枚（SERIOUSは40枚）。市場介入専用"),h("li",null,"補充：5枚以下→総資産50%で+5／0枚→総資産75%で+10（市場介入中・ラスト5は不可）"),h("li",null,h("strong",null,"破産"),"：買い代金を現金＋全株売却でも払えないとき"))),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"市場介入"),h("div",{className:"ft-card-types"},h("div",{className:"ft-card-type op"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"op",size:26}),"操作"),h("ul",null,h("li",null,"1枚で自分のN+1（枚数分可）"),h("li",null,"自分の株価だけ操作"),h("li",null,"被妨害で無効"))),h("div",{className:"ft-card-type sab"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"sab",size:26}),"妨害"),h("ul",null,h("li",null,"5枚・自分以外のN+1"),h("li",null,"自分には無効・重複可"),h("li",null,"成功時（売買中の相手に防衛・反射されず着弾）はCOIN返却"),h("li",null,"妨害で相手が破産したら残りCOINを奪取。複数人なら山分け・反射は対象外"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type def"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"def",size:26}),"防衛"),h("ul",null,h("li",null,"順位でコスト変動"),h("li",null,"（1位：15枚/2位〜：10枚/最下位：5枚）"),h("li",null,"被妨害を無効化"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type reflect"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"reflect",size:26}),"反射"),h("ul",null,h("li",null,"5枚・妨害を発動者へ返す（防衛と排他）"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avant",size:26}),"奥義：AVANT-GARDE-操作"),h("ul",null,h("li",null,"15枚・自分の株価指定（1ゲーム1回）"),h("li",null,"1〜99999円を指定"),h("li",null,"被妨害無効"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avantSab",size:26}),"奥義：AVANT-GARDE-妨害"),h("ul",null,h("li",null,"15枚・他人の株価を強制（防衛で無効可）"),h("li",null,"1〜99999円を指定・1ゲーム1回"),h("li",null,"最初の3TERN不可")))),h("p",{className:"ft-rules-note",style:{marginTop:8}},"奥義は操作／妨害どちらか一方のみ。他COINと併用不可。重複時は総資産が少ない側が優先。")),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"DEATH GAME（初期モード・8人対戦以上）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"課税・補助なし"),h("li",null,"5TERNごとの清算後、総資産が最下位の1人が脱落（同額はCOINが少ない方）"),h("li",null,"他のルールはCASUALと共通。2人・4人対戦はCASUALのみ"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"税・補助（CASUALのみ・毎TERN清算後）"),h("ul",{className:"ft-rules-bullets"},h("li",null,h("strong",null,"税"),"：1位は総資産の5%、2位〜（最下位以外）は総資産の0.5%を支払う"),h("li",null,h("strong",null,"補助"),"：そのTERNに集まった税の全額が最下位へ支払われる（救済措置）"),h("li",null,"生存2人以上のとき適用。最初の3TERNとラスト5TERNは課税・補助なし"),h("li",null,"税は現金から支払い。不足時は仮株価で株を売って納税"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"序盤（最初の3 TERN）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"妨害・防衛・反射・奥義：AVANT-GARDE-妨害は使用不可"),h("li",null,"操作・奥義：AVANT-GARDE-操作は使用可"))),
@@ -7162,7 +7196,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       saveTitleSave(ns);
       setSave(ns);
     }
-    const GROUP_ORDER = { A: ["asset", "comeback"], B: ["bailout", "coin_rich", "coin_poor"], C: ["quick", "heavy", "defense", "reflect", "avant"], D: ["play", "tutorial"], E: ["ultimate"] };
+    const GROUP_ORDER = { A: ["asset", "comeback"], B: ["coin_rich", "coin_poor"], C: ["quick", "heavy", "defense", "reflect", "avant"], D: ["play", "tutorial"], E: ["ultimate"] };
     const GROUP_LABELS = { asset: "資産", comeback: "逆転", bailout: "帳消し", coin_rich: "COIN温存", coin_poor: "COIN0", quick: "操作", heavy: "妨害", defense: "防衛", reflect: "反射", avant: "AVANT-GARDE", play: "通算プレイ", tutorial: "チュートリアル", ultimate: "総合" };
     const cats = [{ key: "A", label: "A 取引・資産" }, { key: "B", label: "B COIN" }, { key: "C", label: "C 市場介入" }, { key: "D", label: "D 通算プレイ" }, { key: "E", label: "E 総合" }];
     const totals = { avant: Number(save.avantTotal) || 0, comeback: Number(save.comebackTotal) || 0, coin_rich: Number(save.coinRichTotal) || 0, coin_poor: Number(save.coinPoorTotal) || 0, play: Number(save.gamesPlayed) || 0 };
@@ -7237,11 +7271,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const T = [
       { n: 35, title: "TERN 1：買い × 操作", m: "N=35（5×7）→ 仮株価12円。操作でNを+1すると36（10円）になり、安く買えます。", o: "「BUY」を選び、株数は50株で確定します（チュートリアルでは固定）。", c: "「操作」を1枚使います。自分のNだけが+1され、自分の約定価格が変わります。", req: { action: "buy", shares: 50 }, oo: NOACT, oh: {} },
       { n: 48, title: "TERN 2：様子見 × 妨害", m: "N=48 → 仮株価11円。相手は大口の買い(200株)を予定しています。", o: "自分は「STAY」を選びます。相手の取引だけ邪魔します。", c: "「妨害」をON（5枚）。相手のNが+1され、相手の約定価格だけが動きます。", req: { action: "stay", shares: 0 }, oo: { action: "buy", shares: 200 }, oh: {} },
-      { n: 90, title: "TERN 3：買い × 防衛", m: "N=90 → 仮株価13円。CPU-練習がYOUへ妨害してきます。", o: "「BUY」50株で確定。守らないと高い価格で買わされます。", c: "「防衛」をON。順位でコスト変動（1位：10枚/2位〜：7枚/最下位：5枚）。被妨害を無効化。", req: { action: "buy", shares: 50 }, oo: NOACT, oh: { heavy: 1 } },
+      { n: 90, title: "TERN 3：買い × 防衛", m: "N=90 → 仮株価13円。CPU-練習がYOUへ妨害してきます。", o: "「BUY」50株で確定。守らないと高い価格で買わされます。", c: "「防衛」をON。順位でコスト変動（1位：15枚/2位〜：10枚/最下位：5枚）。被妨害を無効化。", req: { action: "buy", shares: 50 }, oo: NOACT, oh: { heavy: 1 } },
       { n: 85, title: "TERN 4：買い × 反射", m: "N=85 → 仮株価22円。再び妨害が来ます。反射すると相手に跳ね返ります。", o: "「BUY」50株で確定。", c: "「反射」をON（5枚）。妨害が相手に返り、相手の株価が跳ね上がります。", req: { action: "buy", shares: 50 }, oo: { action: "buy", shares: 100 }, oh: { heavy: 1 } },
-      { n: 100, title: "TERN 5：奥義 AVANT-GARDE", m: "N=100 → 仮株価14円。奥義で自分の株価を自由に指定できます（一度限り・COIN10）。", o: "「SELL」150株で確定。", c: "奥義「操作」をONにし、株価に 99999 を指定します。", req: { action: "sell", shares: 150 }, oo: NOACT, oh: {} }
+      { n: 100, title: "TERN 5：奥義 AVANT-GARDE", m: "N=100 → 仮株価14円。奥義で自分の株価を自由に指定できます（一度限り・COIN15）。", o: "「SELL」150株で確定。", c: "奥義「操作」をONにし、株価に 99999 を指定します。", req: { action: "sell", shares: 150 }, oo: NOACT, oh: {} }
     ];
-    const mk = () => { const p = makePlayers(2, 1, ["YOU"], true); p[1] = Object.assign({}, p[1], { name: "CPU-練習" }); return p; };
+    const mk = () => { const p = makePlayers(2, 1, ["YOU"], true); p[1] = Object.assign({}, p[1], { name: "CPU-練習" }); p.forEach((x) => { x.cards = { stock: 45 }; }); return p; };
     const [i, setI] = useState(-1);
     const [stage, setStage] = useState("market");
     const [pl, setPl] = useState(mk);
@@ -7273,7 +7307,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       const q = hack.quick || 0, hv = (hack.heavy || 0) > 0;
       if (i === 0 && q !== 1) return flash("「操作」をちょうど1枚使ってください");
       if (i === 1 && !hv) return flash("「妨害」をONにしてください（5枚）");
-      if (i === 2 && !hack.defense) return flash("「防衛」をONにしてください（1位：10枚/2位〜：7枚/最下位：5枚）");
+      if (i === 2 && !hack.defense) return flash("「防衛」をONにしてください（1位：15枚/2位〜：10枚/最下位：5枚）");
       if (i === 3 && !hack.reflect) return flash("「反射」をONにしてください（5枚）");
       if (i === 4 && !(hack.avant && Number(hack.avantPrice) === 99999)) return flash("奥義「操作」をONにして株価を 99999 に指定してください");
       const bp = sopf(t.n);
@@ -7312,7 +7346,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           h("div", { className: "text-[11px] tracking-[0.3em] text-[#ffb648] font-mono font-bold" }, "体験する5TERN"),
           h("ol", { className: "rounded-xl border border-neutral-800 bg-black/40 p-3 pl-8 text-sm font-mono text-neutral-300 space-y-1", style: { listStyle: "decimal" } },
             ["買い × 操作", "様子見 × 妨害", "買い × 防衛", "買い × 反射", "奥義 AVANT-GARDE（売り×99999）"].map((x, k) => h("li", { key: k }, x)))),
-        h("p", { className: "text-xs text-neutral-500 leading-relaxed" }, "開始資産 10,000円・COIN 40枚。相手は「CPU-練習」が自動で動きます。ガイドに沿って操作してください。"),
+        h("p", { className: "text-xs text-neutral-500 leading-relaxed" }, "開始資産 10,000円・練習用COIN 45枚。相手は「CPU-練習」が自動で動きます。ガイドに沿って操作してください。"),
         h(Button, { onClick: () => startTern(0), className: "w-full h-12 bg-[#39ff9c] text-black font-extrabold rounded-xl", style: { fontWeight: 800 } }, "開始 ▶"));
     } else if (i === 5) {
       body = h("div", { className: panel },
@@ -7698,7 +7732,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
             statChip("妨害破産", String(heavyN) + "人", "#ff4d6d"),
             statChip("防衛成功", String(st.defenseBlocked || 0) + "回", "#ffb648"),
             statChip("反射出力", String(st.reflectOut || 0), "#f0f0f0"),
-            statChip("帳消し", String(st.bailouts || 0) + "回", "#39ff9c"),
             statChip("奥義", String(st.avantThisGame || 0) + "回", "#c084fc"),
             statChip("COIN補充", st.coinRescueUsed ? "使用" : "未使用", "#ffb648"),
             statChip("最下位スタート", st.wasLast ? "YES" : "NO", st.wasLast ? "#ff2d6f" : undefined),
@@ -7755,6 +7788,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const [turnSeq, setTurnSeq] = useState(0);
     const [submittedIds, setSubmittedIds] = useState([]);
     const [guestIntents, setGuestIntents] = useState({});
+    const [humanIntents, setHumanIntents] = useState({}); // ホスト用: 人間プレイヤーが確定した行動
     const peerRef = useRef(null);
     const connsRef = useRef({});
     const hostConnRef = useRef(null);
@@ -7812,6 +7846,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       setTurnSeq(hostSeqRef.current);
       subsRef.current = {};
       setSubmittedIds([]);
+      setHumanIntents({});
       const decs = {};
       for (const p of pls) {
         if (p.isAI && !p.isBankrupt) decs[p.id] = aiDecideTurn(p, n, bp, t, tt, pls);
@@ -7919,6 +7954,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       });
       ftCpuAvantBoost(working, hacks, orders, turn, totalTurns, nStart, basePrice);
       ftLimitCpuHeavyAndAvant(working, hacks, orders);
+      ftCpuSafeQuick(working, hacks, orders, nStart, basePrice);
       const rankNow = rankByTotalValue(working, basePrice);
       working.forEach((wp) => {
         const hk = hacks[wp.id];
@@ -7952,7 +7988,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           st.quickUsed = (st.quickUsed || 0) + (hr.ownQuick || 0);
           if (hr.defense) st.defenseBlocked = (st.defenseBlocked || 0) + 1;
           if (hr.reflect) st.reflectOut = (st.reflectOut || 0) + (hr.reflectedOut || 0);
-          if (hr.bailout) st.bailouts = (st.bailouts || 0) + 1;
           if (hr.avant || hr.avantSab) st.avantThisGame = (st.avantThisGame || 0) + 1;
           if (hr.coinRescue) st.coinRescueUsed = true;
         }
@@ -7987,7 +8022,6 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           if ((er.reflectedTo || 0) > 0) line += " / 被妨害反射";
           if (er.avant) line += " / 奥義：AVANT-GARDE-操作";
           if (er.avantSab) line += " / 奥義：AVANT-GARDE-妨害";
-          if (er.bailout) line += " / 帳消し";
           if (er.coinRescue) line += " / COIN補充";
           lines.push(line);
         });
@@ -8171,6 +8205,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         return;
       }
       if (d.type === "submit") { hostOnSubmit(conn, d); }
+      if (d.type === "intent") {
+        const pid = conn.meta ? conn.meta.playerId : null;
+        if (pid == null || cur.phase !== "play" || cur.stage === "resolve" || !d.order || !d.hack) return;
+        const p = cur.players.find(function (x) { return x.id === pid; });
+        if (p && !p.isAI && !p.isBankrupt && !subsRef.current[pid]) recordHumanIntent(p, sanitizeSubmission(p, d));
+      }
     }
     function hostOnSubmit(conn, d) {
       const cur = L.current;
@@ -8180,6 +8220,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (!p || p.isAI || p.isBankrupt) return;
       const clean = sanitizeSubmission(p, d);
       subsRef.current = Object.assign({}, subsRef.current, { [pid]: clean });
+      recordHumanIntent(p, clean);
       setSubmittedIds(function (ids) { return ids.indexOf(pid) >= 0 ? ids : ids.concat([pid]); });
       setTimeout(function () { L.current.tryResolveOnline(); }, 30);
     }
@@ -8203,6 +8244,24 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       pushLog(p.name + " が切断したためCPUが引き継ぎます");
       setTimeout(function () { L.current.tryResolveOnline(); }, 80);
     }
+    function recordHumanIntent(p, sub) {
+      const cur = L.current;
+      const it = ftHumanIntent(sub.order, sub.hack, p, cur.basePrice, cur.turn, cur.totalTurns);
+      setHumanIntents(function (m) { return Object.assign({}, m, { [p.id]: it }); });
+    }
+    /* 注文確定の時点で行動を共有（市場介入で相手の行動が見えるように） */
+    function confirmOrder() {
+      setTurnPhase("coin");
+      if (roleRef.current === "host") {
+        const me = players[0];
+        if (me && !me.isBankrupt) recordHumanIntent(me, sanitizeSubmission(me, { order: humanOrder, hack: humanHack }));
+      } else if (roleRef.current === "guest") {
+        const c = hostConnRef.current;
+        if (c && c.open) {
+          try { c.send({ type: "intent", order: humanOrder, hack: humanHack }); } catch (e) {}
+        }
+      }
+    }
     function tryResolveOnline() {
       const cur = L.current;
       if (roleRef.current !== "host" || cur.phase !== "play" || cur.stage === "resolve") return;
@@ -8215,7 +8274,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     function submitOnline() {
       if (roleRef.current === "host") {
         const me = players[0];
-        subsRef.current = Object.assign({}, subsRef.current, { 0: sanitizeSubmission(me, { order: humanOrder, hack: humanHack }) });
+        const mine = sanitizeSubmission(me, { order: humanOrder, hack: humanHack });
+        subsRef.current = Object.assign({}, subsRef.current, { 0: mine });
+        recordHumanIntent(me, mine);
         setSubmittedIds(function (ids) { return ids.indexOf(0) >= 0 ? ids : ids.concat([0]); });
         setTurnPhase("wait");
         setTimeout(function () { L.current.tryResolveOnline(); }, 30);
@@ -8262,7 +8323,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           nStart: cur.nStart, basePrice: cur.basePrice, priceHistory: cur.priceHistory, stage: cur.stage,
           result: cur.stage === "resolve" ? cur.result : null,
           txLog: (cur.txLog || []).slice(-60), players: cur.players, turnSeq: cur.turnSeq, submittedIds: cur.submittedIds,
-          intents: ftBuildCpuIntents(cur.players, cur.aiDecisions, cur.turn, cur.totalTurns)
+          intents: Object.assign({}, cur.humanIntents, ftBuildCpuIntents(cur.players, cur.aiDecisions, cur.turn, cur.totalTurns))
         };
         try { c.send({ type: "snapshot", snapshot: JSON.parse(JSON.stringify(snap)) }); } catch (e) {}
       });
@@ -8317,12 +8378,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     useEffect(function () {
       if (roleRef.current !== "host" || phase === "setup") return;
       broadcastSnapshot();
-    }, [players, turn, totalTurns, nStart, basePrice, priceHistory, stage, result, phase, txLog, submittedIds, turnSeq, aiDecisions]);
+    }, [players, turn, totalTurns, nStart, basePrice, priceHistory, stage, result, phase, txLog, submittedIds, turnSeq, aiDecisions, humanIntents]);
     useEffect(function () { return function () { roleRef.current = null; netDestroy(); }; }, []);
     L.current = {
       phase: phase, players: players, turn: turn, totalTurns: totalTurns, nStart: nStart, basePrice: basePrice,
       priceHistory: priceHistory, stage: stage, result: result, txLog: txLog, turnSeq: turnSeq, submittedIds: submittedIds,
-      online: online, aiDecisions: aiDecisions, resolve: resolve, tryResolveOnline: tryResolveOnline,
+      online: online, aiDecisions: aiDecisions, humanIntents: humanIntents, resolve: resolve, tryResolveOnline: tryResolveOnline,
       hostOnMessage: hostOnMessage, hostOnClose: hostOnClose, guestOnMessage: guestOnMessage, guestOnClose: guestOnClose
     };
     // 市場介入(COIN)以降は、各トレーダーの枠に「買い/売り/様子見/COIN補充」を表示
@@ -8335,7 +8396,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           stripIntents[k] = { a: r.action || "stay", n: Number(r.sharesFilled) || 0, r: r.coinRescue || "" };
         });
       } else {
-        stripIntents = online.role === "guest" ? Object.assign({}, guestIntents) : ftBuildCpuIntents(players, aiDecisions, turn, totalTurns);
+        stripIntents = online.role === "guest" ? Object.assign({}, guestIntents) : Object.assign({}, humanIntents, ftBuildCpuIntents(players, aiDecisions, turn, totalTurns));
         const meP = (players || []).find(function (p) { return p && p.id === humanId; });
         if (meP && !meP.isBankrupt && turnPhase !== "spectate") {
           stripIntents[meP.id] = ftHumanIntent(humanOrder, humanHack, meP, basePrice, turn, totalTurns);
@@ -8464,7 +8525,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         setOrder: setHumanOrder,
         hack: humanHack,
         setHack: setHumanHack,
-        onConfirm: () => setTurnPhase("coin")
+        onConfirm: confirmOrder
       }
     ), turnPhase === "coin" && /* @__PURE__ */ React.createElement(
       CoinPhase,
