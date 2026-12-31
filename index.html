@@ -3526,6 +3526,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     for (let d = 2; d * d <= n; d++) if (n % d === 0) return false;
     return true;
   }
+  function nextPrime(n) {
+    let p = Math.max(2, Math.floor(Number(n) || 0) + 1);
+    while (!isPrime(p)) p++;
+    return p;
+  }
   function isPowerOfTwo(n) {
     n = Math.floor(Number(n) || 0);
     return n > 0 && (n & (n - 1)) === 0;
@@ -3738,7 +3743,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   function personalExecPrice(nStart, ownQuick, incomingHeavy, action) {
     const h = Math.min(1, Math.max(0, incomingHeavy || 0)); // 妨害は何人が撃っても+1
     const q = h > 0 ? 0 : Math.max(0, ownQuick || 0); // 操作は被妨害で無効
-    return sopf(nStart + q + h);
+    // 妨害された買値はNより大きい次の素数。売値は上がらない（操作だけ無効）
+    if (h > 0 && action !== "sell") return nextPrime(nStart);
+    return sopf(nStart + q);
   }
   function settleTurn(players, orders, hacks, nStart, priceBefore, turn, totalTurns) {
     const _rankInfo = rankByTotalValue(players, priceBefore);
@@ -3848,7 +3855,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       const order = orders[p.id] || { action: "stay", shares: 0 };
       const effectiveQuick = incH > 0 ? 0 : ownQuick;
       priceMap[p.id] = personalExecPrice(nStart, ownQuick, incH, order.action);
-      nMap[p.id] = nStart + effectiveQuick + incH;
+      nMap[p.id] = incH > 0 && order.action === "buy" ? nextPrime(nStart) : nStart + effectiveQuick;
     });
     const execResults = {};
     const spoils = []; // 妨害による破産で奪われるCOIN
@@ -3878,7 +3885,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         heavyLands = players.some((op) => op && String(op.id) !== String(p.id) && !op.isBankrupt
           && !defenseMap[op.id] && !reflectMap[op.id]
           && !(hacks[op.id] && hacks[op.id].avant) && !forcedBySabMap[op.id]
-          && String((orders[op.id] || {}).action || "stay") !== "stay");
+          && String((orders[op.id] || {}).action || "stay") === "buy");
       }
       let filled = 0;
       let note = "";
@@ -4409,7 +4416,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const liq = cash + holdings * price;
     let hit = price;
     if (!isEarlyTurns(turn)) {
-      for (let h = 1; h <= guard; h++) hit = Math.max(hit, sopf(nStart + h));
+      if (guard > 0) hit = Math.max(hit, nextPrime(nStart));
     }
     const all = Math.floor(cash / price);
     const safe = Math.min(all, Math.floor(liq / hit));
@@ -4433,7 +4440,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     if (!order || order.action !== "stay" || !(priceBefore > 0) || Math.random() >= tm.act) return order;
     const part = tm.min + Math.random() * (tm.max - tm.min);
     // 妨害を受けても払える株数までにする
-    const worst = Math.max(priceBefore, sopf(nStart + 1));
+    const worst = Math.max(priceBefore, nextPrime(nStart));
     const safe = Math.min(Math.floor(cash / priceBefore), Math.floor((cash + holdings * priceBefore) / worst));
     const buy = Math.floor(safe * part);
     if (holdings > 0 && (buy < 1 || Math.random() < 0.5)) return { action: "sell", shares: Math.max(1, Math.floor(holdings * part)) };
@@ -4797,7 +4804,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   // --- 妨害: 固定5枚。大口買い（複数妨害で破産級）に積極。売り対象には使わない。様子見時は積極 ---
-  // 最初の3TERNは使用不可。効果は1（相手N+1）
+  // 最初の3TERNは使用不可。効果は相手の買値を次の素数にする
   let bestHeavy = 0;
   // 人間有利判定（総資産）
   let behindHumForHeavy = false;
@@ -6562,7 +6569,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         disabled: early,
         icon: "crosshair",
         title: "\u59A8\u5BB3",
-        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : "5\u679A \xB7 \u81EA\u5206\u4EE5\u5916\u306E N \u306B +1\uFF08\u7834\u7523\u3055\u305B\u308B\u3068COIN\u596A\u53D6\uFF09"
+        desc: early ? "\u6700\u521D\u306E3TERN\u306F\u4F7F\u7528\u4E0D\u53EF" : "5枚 · 相手の買値を次の素数に\uFF08\u7834\u7523\u3055\u305B\u308B\u3068COIN\u596A\u53D6\uFF09"
       }
     ), /* @__PURE__ */ React.createElement(
       IntervRow,
@@ -6651,12 +6658,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         ));
       }
       if (!hack.avant && !hack.avantSab && (hack.heavy || 0) > 0) {
-        const buyH = sopf(nStart + 1);
+        const buyH = nextPrime(nStart);
         effectKids.push(React.createElement("p", { key: "h", className: "text-[12px] leading-relaxed text-neutral-300 mb-1.5" },
           React.createElement("b", { style: { color: C.heavy } }, "妨害"),
-          "：自分以外の相手Nに +1（自分には無効・何人が撃っても+1）",
+          "：自分以外の相手の買値をNより大きい次の素数にする（自分には無効・何人が撃っても同じ）",
           React.createElement("br"),
-          "相手の株価目安（N+1）：", React.createElement("b", { className: "text-white" }, buyH + "円"),
+          "相手の買値（次の素数）：", React.createElement("b", { className: "text-white" }, buyH + "円"),
           "（仮株価 " + baseBuy + "円）"
         ));
       }
@@ -6910,7 +6917,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if ((r.subsidy || 0) > 0) t.push({ c: "#39ff9c", l: "補助 +" + Math.floor(r.subsidy).toLocaleString() + "円", k: null, side: "own" });
       if (r.coinRescue === "half5") t.push({ c: "#ffb648", l: "補充+5", k: null, side: "own" });
       if (r.coinRescue === "zero10") t.push({ c: "#ffb648", l: "補充+10", k: null, side: "own" });
-      if ((r.incomingHeavy || 0) > 0) t.push({ c: "#ff4d6d", l: "被妨害+" + r.incomingHeavy, k: "sab", side: "in" });
+      if ((r.incomingHeavy || 0) > 0) t.push({ c: "#ff4d6d", l: "被妨害", k: "sab", side: "in" });
       if (r.defense && (r.blockedHeavy || 0) > 0) t.push({ c: "#ffb648", l: "被妨害無効", k: "def", side: "in" });
       if (r.sabBlockedByDef) t.push({ c: "#ffb648", l: "被妨害（AVANT-GARDE妨害）無効", k: "def", side: "in" });
       if ((r.reflectedTo || 0) > 0) t.push({ c: "#f0f0f0", l: "被妨害反射" + (r.reflectedTo > 1 ? "×" + r.reflectedTo : ""), k: "reflect", side: "in" });
@@ -6930,7 +6937,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (r.avant || r.forcedBySab) {
         own.push("執行株価 " + r.execPrice + " 円（指定）");
       } else {
-        own.push("N " + n0 + (q ? " +操作" + q : "") + (h ? " +被妨害" + h : "") + " = " + nFinal + " → 株価 " + r.execPrice + " 円");
+        own.push("N " + n0 + (q ? " +操作" + q : "") + (h ? (r.action === "buy" ? " → 被妨害で次の素数" : "（被妨害）") : "") + " = " + nFinal + " → 株価 " + r.execPrice + " 円");
       }
       if (q > 0) own.push("操作 +" + q + "：自分のNに加算");
       if ((r.usedHeavy || r.heavy || 0) > 0 || r.heavyUsed) own.push("妨害を発動");
@@ -7096,7 +7103,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"株価"),h("div",{className:"ft-rule-block"},h("div",{className:"ft-rule-formula"},"株価 = N の素因数の合計"),h("div",{className:"ft-rule-chips"},h("span",{className:"ft-chip"},"例 12=2×2×3 → 7円"),h("span",{className:"ft-chip up"},"素数 → 高い"),h("span",{className:"ft-chip down"},"2の累乗 → 安い")),h("p",{className:"ft-rules-note"},"各プレイヤーの株価は個別計算（共通の最終株価はない）"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"1 TERN の流れ"),h("div",{className:"ft-flow"},h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"1"),h("div",{className:"ft-flow-body"},h("b",null,"開示"),h("span",null,"N と仮株価を公開"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"2"),h("div",{className:"ft-flow-body"},h("b",null,"注文"),h("span",null,"買い / 売り / 様子見（秘密）"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"3"),h("div",{className:"ft-flow-body"},h("b",null,"市場介入"),h("span",null,"COINで操作・妨害など"))),h("div",{className:"ft-flow-step"},h("div",{className:"ft-flow-num"},"4"),h("div",{className:"ft-flow-body"},h("b",null,"清算"),h("span",null,"個人株価で精算"))))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"COIN"),h("ul",{className:"ft-rules-bullets"},h("li",null,"開始時に一律30枚（SERIOUSは40枚）。市場介入専用"),h("li",null,"補充：5枚以下→総資産50%で+5／0枚→総資産75%で+10（市場介入中・ラスト5は不可）"),h("li",null,h("strong",null,"破産"),"：買い代金を現金＋全株売却でも払えないとき"))),
-      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"市場介入"),h("div",{className:"ft-card-types"},h("div",{className:"ft-card-type op"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"op",size:26}),"操作"),h("ul",null,h("li",null,"1枚で自分のN+1（枚数分可）"),h("li",null,"自分の株価だけ操作"),h("li",null,"被妨害で無効"))),h("div",{className:"ft-card-type sab"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"sab",size:26}),"妨害"),h("ul",null,h("li",null,"5枚・自分以外のN+1"),h("li",null,"自分には無効・何人でも+1"),h("li",null,"成否に関わらずコインは返却されない"),h("li",null,"妨害で相手が破産したら残りCOINを奪取。反射で跳ね返して破産させた場合も対象。複数人なら山分け"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type def"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"def",size:26}),"防衛"),h("ul",null,h("li",null,"順位でコスト変動"),h("li",null,"（1位：15枚/2位〜：10枚/最下位：5枚）"),h("li",null,"被妨害を無効化"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type reflect"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"reflect",size:26}),"反射"),h("ul",null,h("li",null,"5枚・妨害を発動者へ返す（防衛と排他）"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avant",size:26}),"奥義：AVANT-GARDE-操作"),h("ul",null,h("li",null,"15枚・自分の株価指定（1ゲーム1回）"),h("li",null,"1〜99999円を指定"),h("li",null,"被妨害無効"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avantSab",size:26}),"奥義：AVANT-GARDE-妨害"),h("ul",null,h("li",null,"15枚・他人の株価を強制（防衛で無効可）"),h("li",null,"1〜99999円を指定・1ゲーム1回"),h("li",null,"最初の3TERN不可")))),h("p",{className:"ft-rules-note",style:{marginTop:8}},"奥義は操作／妨害どちらか一方のみ。他COINと併用不可。重複時は総資産が少ない側が優先。")),
+      h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"市場介入"),h("div",{className:"ft-card-types"},h("div",{className:"ft-card-type op"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"op",size:26}),"操作"),h("ul",null,h("li",null,"1枚で自分のN+1（枚数分可）"),h("li",null,"自分の株価だけ操作"),h("li",null,"被妨害で無効"))),h("div",{className:"ft-card-type sab"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"sab",size:26}),"妨害"),h("ul",null,h("li",null,"5枚・自分以外の買値を次の素数に"),h("li",null,"自分には無効・何人でも効果は同じ"),h("li",null,"成否に関わらずコインは返却されない"),h("li",null,"妨害で相手が破産したら残りCOINを奪取。反射で跳ね返して破産させた場合も対象。複数人なら山分け"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type def"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"def",size:26}),"防衛"),h("ul",null,h("li",null,"順位でコスト変動"),h("li",null,"（1位：15枚/2位〜：10枚/最下位：5枚）"),h("li",null,"被妨害を無効化"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type reflect"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"reflect",size:26}),"反射"),h("ul",null,h("li",null,"5枚・妨害を発動者へ返す（防衛と排他）"),h("li",null,"最初の3TERN不可"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avant",size:26}),"奥義：AVANT-GARDE-操作"),h("ul",null,h("li",null,"15枚・自分の株価指定（1ゲーム1回）"),h("li",null,"1〜99999円を指定"),h("li",null,"被妨害無効"))),h("div",{className:"ft-card-type avant"},h("div",{className:"ft-card-type-title"},h(FtHackIcon,{kind:"avantSab",size:26}),"奥義：AVANT-GARDE-妨害"),h("ul",null,h("li",null,"15枚・他人の株価を強制（防衛で無効可）"),h("li",null,"1〜99999円を指定・1ゲーム1回"),h("li",null,"最初の3TERN不可")))),h("p",{className:"ft-rules-note",style:{marginTop:8}},"奥義は操作／妨害どちらか一方のみ。他COINと併用不可。重複時は総資産が少ない側が優先。")),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"DEATH GAME（初期モード・8人対戦以上）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"課税・補助なし"),h("li",null,"5TERNごとの清算後、総資産が最下位の1人が脱落（同額はCOINが少ない方）"),h("li",null,"他のルールはCASUALと共通。2人・4人対戦はCASUALのみ"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"税・補助（CASUALのみ・毎TERN清算後）"),h("ul",{className:"ft-rules-bullets"},h("li",null,h("strong",null,"税"),"：1位は総資産の5%、2位〜（最下位以外）は総資産の0.5%を支払う"),h("li",null,h("strong",null,"補助"),"：そのTERNに集まった税の全額が最下位へ支払われる（救済措置）"),h("li",null,"生存2人以上のとき適用。最初の3TERNとラスト5TERNは課税・補助なし"),h("li",null,"税は現金から支払い。不足時は仮株価で株を売って納税"))),
       h("div",{className:"ft-rules-section"},h("div",{className:"ft-rules-h"},"序盤（最初の3 TERN）"),h("ul",{className:"ft-rules-bullets"},h("li",null,"妨害・防衛・反射・奥義：AVANT-GARDE-妨害は使用不可"),h("li",null,"操作・奥義：AVANT-GARDE-操作は使用可"))),
@@ -7314,9 +7321,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const NOACT = { action: "stay", shares: 0 };
     const T = [
       { n: 35, title: "TERN 1：買い × 操作", m: "N=35（5×7）→ 仮株価12円。操作でNを+1すると36（10円）になり、安く買えます。", o: "「BUY」を選び、株数は50株で確定します（チュートリアルでは固定）。", c: "「操作」を1枚使います。自分のNだけが+1され、自分の約定価格が変わります。", req: { action: "buy", shares: 50 }, oo: NOACT, oh: {} },
-      { n: 48, title: "TERN 2：様子見 × 妨害", m: "N=48 → 仮株価11円。相手は大口の買い(200株)を予定しています。", o: "自分は「STAY」を選びます。相手の取引だけ邪魔します。", c: "「妨害」をON（5枚）。相手のNが+1され、相手の約定価格だけが動きます。", req: { action: "stay", shares: 0 }, oo: { action: "buy", shares: 200 }, oh: {} },
+      { n: 48, title: "TERN 2：様子見 × 妨害", m: "N=48 → 仮株価11円。相手は大口の買い(100株)を予定しています。", o: "自分は「STAY」を選びます。相手の取引だけ邪魔します。", c: "「妨害」をON（5枚）。相手の買値がNより大きい次の素数（53円）になります。", req: { action: "stay", shares: 0 }, oo: { action: "buy", shares: 100 }, oh: {} },
       { n: 90, title: "TERN 3：買い × 防衛", m: "N=90 → 仮株価13円。CPU-練習がYOUへ妨害してきます。", o: "「BUY」50株で確定。守らないと高い価格で買わされます。", c: "「防衛」をON。順位でコスト変動（1位：15枚/2位〜：10枚/最下位：5枚）。被妨害を無効化。", req: { action: "buy", shares: 50 }, oo: NOACT, oh: { heavy: 1 } },
-      { n: 85, title: "TERN 4：買い × 反射", m: "N=85 → 仮株価22円。再び妨害が来ます。反射すると相手に跳ね返ります。", o: "「BUY」50株で確定。", c: "「反射」をON（5枚）。妨害が相手に返り、相手の株価が跳ね上がります。", req: { action: "buy", shares: 50 }, oo: { action: "buy", shares: 100 }, oh: { heavy: 1 } },
+      { n: 85, title: "TERN 4：買い × 反射", m: "N=85 → 仮株価22円。再び妨害が来ます。反射すると相手に跳ね返ります。", o: "「BUY」50株で確定。", c: "「反射」をON（5枚）。妨害が相手に返り、相手の株価が跳ね上がります。", req: { action: "buy", shares: 50 }, oo: { action: "buy", shares: 50 }, oh: { heavy: 1 } },
       { n: 100, title: "TERN 5：奥義 AVANT-GARDE", m: "N=100 → 仮株価14円。奥義で自分の株価を自由に指定できます（一度限り・COIN15）。", o: "「SELL」150株で確定。", c: "奥義「操作」をONにし、株価に 99999 を指定します。", req: { action: "sell", shares: 150 }, oo: NOACT, oh: {} }
     ];
     const mk = () => { const p = makePlayers(2, 1, ["YOU"], true); p[1] = Object.assign({}, p[1], { name: "CPU-練習" }); p.forEach((x) => { x.cards = { stock: 45 }; }); return p; };
@@ -8059,7 +8066,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           let line = "  " + p.name + "：" + act + (er.shares > 0 ? "×" + er.shares : "") + " @ " + er.execPrice + "円";
           if ((er.ownQuick || 0) > 0) line += " / 操作×" + er.ownQuick + (er.quickNullified ? "（被妨害で無効）" : "");
           if ((er.usedHeavy || er.heavy || 0) > 0 || er.heavyUsed) line += " / 妨害";
-          if ((er.incomingHeavy || 0) > 0) line += " / 被妨害+" + er.incomingHeavy;
+          if ((er.incomingHeavy || 0) > 0) line += " / 被妨害";
           if (er.defense) line += " / 防衛";
           if (er.defense && (er.blockedHeavy || 0) > 0) line += " / 被妨害無効";
           if (er.sabBlockedByDef) line += " / 被妨害（AVANT-GARDE妨害）無効";
